@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:record/record.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -19,6 +20,12 @@ class AudioPanelScreen extends StatefulWidget {
 
 class _AudioPanelScreenState extends State<AudioPanelScreen> {
   final AudioPlayer _player = AudioPlayer();
+  final AudioRecorder _recorder = AudioRecorder();
+  final Stopwatch _recordingClock = Stopwatch();
+  Timer? _recordingTicker;
+  bool _isRecording = false;
+  bool _isRecordingPaused = false;
+  Duration _recordingDuration = Duration.zero;
 
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<PlayerState>? _stateSub;
@@ -78,6 +85,8 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
   void dispose() {
     _positionSub?.cancel();
     _stateSub?.cancel();
+    _recordingTicker?.cancel();
+    _recorder.dispose();
     _player.dispose();
     super.dispose();
   }
@@ -355,6 +364,214 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
             child,
           ],
         ),
+      ),
+    );
+  }
+
+
+  Future<void> _startVoiceRecording() async {
+    if (_isRecording || _isProcessing || _isImporting) return;
+    try {
+      final allowed = await _recorder.hasPermission();
+      if (!allowed) {
+        _showError('يلزم السماح باستخدام الميكروفون لبدء التسجيل.');
+        return;
+      }
+
+      await _player.pause();
+      final directory = await _getWorkspace('recordings');
+      final filePath = p.join(
+        directory.path,
+        'recording_${DateTime.now().millisecondsSinceEpoch}.wav',
+      );
+
+      await _recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.wav,
+          sampleRate: 48000,
+          numChannels: 1,
+        ),
+        path: filePath,
+      );
+
+      _recordingClock
+        ..reset()
+        ..start();
+      _recordingTicker?.cancel();
+      _recordingTicker = Timer.periodic(const Duration(milliseconds: 200), (_) {
+        if (!mounted || !_isRecording || _isRecordingPaused) return;
+        setState(() => _recordingDuration = _recordingClock.elapsed);
+      });
+
+      if (!mounted) return;
+      setState(() {
+        _isRecording = true;
+        _isRecordingPaused = false;
+        _recordingDuration = Duration.zero;
+        _statusMessage = 'التسجيل جارٍ... تحدث بالقرب من الميكروفون.';
+        _isError = false;
+      });
+    } catch (e) {
+      _showError('تعذر بدء التسجيل: $e');
+    }
+  }
+
+  Future<void> _pauseVoiceRecording() async {
+    if (!_isRecording || _isRecordingPaused) return;
+    try {
+      await _recorder.pause();
+      _recordingClock.stop();
+      if (!mounted) return;
+      setState(() => _isRecordingPaused = true);
+    } catch (e) {
+      _showError('تعذر إيقاف التسجيل مؤقتًا: $e');
+    }
+  }
+
+  Future<void> _resumeVoiceRecording() async {
+    if (!_isRecording || !_isRecordingPaused) return;
+    try {
+      await _recorder.resume();
+      _recordingClock.start();
+      if (!mounted) return;
+      setState(() => _isRecordingPaused = false);
+    } catch (e) {
+      _showError('تعذر استكمال التسجيل: $e');
+    }
+  }
+
+  Future<void> _stopVoiceRecording() async {
+    if (!_isRecording) return;
+    try {
+      final path = await _recorder.stop();
+      _recordingClock.stop();
+      _recordingTicker?.cancel();
+
+      if (path == null || path.isEmpty) {
+        throw Exception('لم يُنشأ ملف التسجيل.');
+      }
+      final file = File(path);
+      if (!await file.exists() || await file.length() < 44) {
+        throw Exception('ملف التسجيل غير صالح أو فارغ.');
+      }
+
+      await _player.stop();
+      final loadedDuration = await _player.setFilePath(file.path);
+      final duration = loadedDuration ?? _player.duration ?? _recordingClock.elapsed;
+      final totalMs = duration.inMilliseconds > 0
+          ? duration.inMilliseconds.toDouble()
+          : 1000.0;
+
+      if (!mounted) return;
+      setState(() {
+        _isRecording = false;
+        _isRecordingPaused = false;
+        _recordingDuration = duration;
+        _importedAudioFile = file;
+        _processedAudioFile = null;
+        _originalFileName = p.basename(file.path);
+        _totalDuration = duration;
+        _currentPosition = Duration.zero;
+        _trimRange = RangeValues(0, totalMs);
+        _statusMessage = 'تم حفظ التسجيل بصيغة WAV وأصبح جاهزًا للتحرير.';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isRecording = false;
+        _isRecordingPaused = false;
+        _isError = true;
+        _statusMessage = 'تعذر إنهاء التسجيل أو حفظه:\\n$e';
+      });
+    }
+  }
+
+  Widget _buildRecordingPanel() {
+    final minutes = _recordingDuration.inMinutes.toString().padLeft(2, '0');
+    final seconds = _recordingDuration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final centiseconds = (_recordingDuration.inMilliseconds.remainder(1000) ~/ 10)
+        .toString().padLeft(2, '0');
+
+    return _sectionCard(
+      title: 'تسجيل صوت مباشر',
+      icon: Icons.mic_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            decoration: BoxDecoration(
+              color: _isRecording ? const Color(0xFFFFF1F0) : const Color(0xFFEAF4FA),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              children: [
+                Icon(
+                  _isRecording ? Icons.fiber_manual_record : Icons.mic_none_rounded,
+                  color: _isRecording ? Colors.red : accentColor,
+                  size: 34,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '$minutes:$seconds.$centiseconds',
+                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, fontFeatures: []),
+                ),
+                Text(
+                  !_isRecording
+                      ? 'جاهز للتسجيل'
+                      : (_isRecordingPaused ? 'التسجيل متوقف مؤقتًا' : 'يتم التسجيل الآن'),
+                  style: TextStyle(
+                    color: _isRecording ? Colors.red.shade700 : Colors.grey.shade700,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (!_isRecording)
+            ElevatedButton.icon(
+              onPressed: (_isProcessing || _isImporting) ? null : _startVoiceRecording,
+              icon: const Icon(Icons.mic_rounded),
+              label: const Text('بدء التسجيل'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: accentColor,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _isRecordingPaused ? _resumeVoiceRecording : _pauseVoiceRecording,
+                    icon: Icon(_isRecordingPaused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+                    label: Text(_isRecordingPaused ? 'استكمال' : 'إيقاف مؤقت'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _stopVoiceRecording,
+                    icon: const Icon(Icons.stop_rounded),
+                    label: const Text('إنهاء وحفظ'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red.shade700,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          const Text(
+            'يحفظ التسجيل بصيغة WAV أحادية القناة بمعدل 48 kHz، ثم يحمّله تلقائيًا داخل محرر الصوت. لا يبدأ التسجيل إلا بعد إذن الميكروفون.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.grey, fontSize: 11),
+          ),
+        ],
       ),
     );
   }
@@ -812,6 +1029,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _buildRecordingPanel(),
               _buildImportPanel(),
               _buildPlayerPanel(),
               _buildTrimPanel(),
