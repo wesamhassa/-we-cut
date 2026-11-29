@@ -185,7 +185,6 @@ $e';
         builder: (_) => _FullscreenVideoPreview(
           videoFile: file,
           initialPosition: position,
-          resumeOnReturn: wasPlaying,
         ),
       ),
     );
@@ -993,12 +992,10 @@ class _FullscreenVideoPreview extends StatefulWidget {
   const _FullscreenVideoPreview({
     required this.videoFile,
     required this.initialPosition,
-    required this.resumeOnReturn,
   });
 
   final File videoFile;
   final Duration initialPosition;
-  final bool resumeOnReturn;
 
   @override
   State<_FullscreenVideoPreview> createState() => _FullscreenVideoPreviewState();
@@ -1007,7 +1004,6 @@ class _FullscreenVideoPreview extends StatefulWidget {
 class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
   late VideoPlayerController _controller;
   late final File _sourceFile;
-  File? _proxyFile;
   bool _ready = false;
   bool _isChangingQuality = false;
   String? _error;
@@ -1074,7 +1070,6 @@ class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
         maxHeight: dimensions[1],
       );
       if (!mounted) return;
-      _proxyFile = proxy;
       await _replaceController(proxy, quality);
     } catch (e) {
       if (!mounted) return;
