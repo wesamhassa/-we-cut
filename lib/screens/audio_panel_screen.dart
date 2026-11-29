@@ -41,6 +41,11 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
 
   String _targetFormat = 'mp3';
 
+  // Five-band EQ gains in dB, plus a restrained room-reflection effect.
+  final List<double> _eqGains = [0, 0, 0, 0, 0];
+  double _reverbMix = 0;
+  double _reverbRoom = 0.5;
+
   static const Color accentColor = Color(0xFF4A91C2);
 
   @override
@@ -587,6 +592,128 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     );
   }
 
+
+  Widget _buildEqSlider(int index, String label, String frequency) {
+    final gain = _eqGains[index];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('$label  •  $frequency', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            Text('${gain >= 0 ? '+' : ''}${gain.toStringAsFixed(1)} dB',
+                style: const TextStyle(fontSize: 12, color: accentColor, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        Slider(
+          value: gain,
+          min: -12,
+          max: 12,
+          divisions: 48,
+          activeColor: accentColor,
+          onChanged: _isProcessing ? null : (value) => setState(() => _eqGains[index] = value),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAudioEffectsPanel() {
+    if (_importedAudioFile == null) return const SizedBox.shrink();
+    return _sectionCard(
+      title: 'استوديو المعالجة الصوتية',
+      icon: Icons.tune_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('معادل الترددات EQ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+          const SizedBox(height: 4),
+          const Text('اضبط خمسة نطاقات ترددية بدقة من -12 إلى +12 ديسيبل.',
+              style: TextStyle(color: Colors.grey, fontSize: 11)),
+          const SizedBox(height: 8),
+          _buildEqSlider(0, 'الجهير', '100 Hz'),
+          _buildEqSlider(1, 'جهير متوسط', '350 Hz'),
+          _buildEqSlider(2, 'الوسط', '1 kHz'),
+          _buildEqSlider(3, 'حضور الصوت', '4 kHz'),
+          _buildEqSlider(4, 'الترددات العالية', '10 kHz'),
+          const Divider(height: 24),
+          const Text('الصدى والارتداد', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('مقدار الصدى', style: TextStyle(fontSize: 12)),
+              Text('${(_reverbMix * 100).round()}%', style: const TextStyle(color: accentColor, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          Slider(
+            value: _reverbMix,
+            min: 0,
+            max: 0.8,
+            divisions: 16,
+            activeColor: accentColor,
+            onChanged: _isProcessing ? null : (v) => setState(() => _reverbMix = v),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('حجم المكان', style: TextStyle(fontSize: 12)),
+              Text(_reverbRoom < 0.34 ? 'غرفة صغيرة' : (_reverbRoom < 0.67 ? 'قاعة متوسطة' : 'قاعة واسعة'),
+                  style: const TextStyle(color: accentColor, fontSize: 12)),
+            ],
+          ),
+          Slider(
+            value: _reverbRoom,
+            min: 0,
+            max: 1,
+            divisions: 10,
+            activeColor: accentColor,
+            onChanged: _isProcessing ? null : (v) => setState(() => _reverbRoom = v),
+          ),
+          const Text('اترك مقدار الصدى عند صفر إذا أردت تطبيق معادل الترددات فقط.',
+              style: TextStyle(color: Colors.grey, fontSize: 11)),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _isProcessing ? null : () => setState(() {
+              for (var i = 0; i < _eqGains.length; i++) { _eqGains[i] = 0; }
+              _reverbMix = 0;
+              _reverbRoom = 0.5;
+            }),
+            icon: const Icon(Icons.restart_alt_rounded),
+            label: const Text('إعادة ضبط المؤثرات'),
+          ),
+          const SizedBox(height: 8),
+          ElevatedButton.icon(
+            onPressed: _isProcessing ? null : () {
+              _runAudioOperation(
+                () => FFmpegService.applyAudioEffects(
+                  input: _importedAudioFile!.path,
+                  low: _eqGains[0],
+                  lowMid: _eqGains[1],
+                  mid: _eqGains[2],
+                  highMid: _eqGains[3],
+                  high: _eqGains[4],
+                  reverbMix: _reverbMix,
+                  reverbRoom: _reverbRoom,
+                ),
+                'معالجة الصوت بالمعادل والصدى',
+              );
+            },
+            icon: const Icon(Icons.graphic_eq_rounded),
+            label: const Text('تطبيق المعالجة وإنشاء نسخة جديدة'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text('يُحفظ الناتج كملف WAV جديد، ولا يُستبدل الملف الأصلي.',
+              textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 11)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildConvertPanel() {
     if (_importedAudioFile == null) {
       return const SizedBox.shrink();
@@ -688,6 +815,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
               _buildImportPanel(),
               _buildPlayerPanel(),
               _buildTrimPanel(),
+              _buildAudioEffectsPanel(),
               _buildConvertPanel(),
               if (_isProcessing) ...[
                 const SizedBox(height: 12),
