@@ -36,6 +36,17 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
   RangeValues _trimRange = const RangeValues(0, 1000);
   int _selectedCrf = 28;
   String _targetFormat = 'mp4';
+  String _platformPreset = 'reels';
+  bool _cropToFill = true;
+
+  static const Map<String, Map<String, Object>> _platformPresets = {
+    'reels': {'label': 'Instagram Reels / TikTok / Shorts', 'width': 1080, 'height': 1920},
+    'story': {'label': 'Instagram / Facebook Stories', 'width': 1080, 'height': 1920},
+    'feed': {'label': 'Instagram Feed عمودي', 'width': 1080, 'height': 1350},
+    'square': {'label': 'منشور مربع', 'width': 1080, 'height': 1080},
+    'youtube': {'label': 'YouTube أفقي', 'width': 1920, 'height': 1080},
+    'facebook': {'label': 'Facebook أفقي', 'width': 1280, 'height': 720},
+  };
 
   static const Color accentColor = Color(0xFF2E7D32);
   static const Color darkGreen = Color(0xFF1B5E20);
@@ -590,6 +601,115 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     );
   }
 
+  Widget _buildPlatformExportPanel() {
+    if (_importedVideoFile == null) return const SizedBox.shrink();
+
+    final preset = _platformPresets[_platformPreset]!;
+    final width = preset['width'] as int;
+    final height = preset['height'] as int;
+
+    return _sectionCard(
+      title: 'مقاسات التصدير حسب منصة العرض',
+      icon: Icons.aspect_ratio_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButtonFormField<String>(
+            value: _platformPreset,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'اختر منصة العرض',
+              border: OutlineInputBorder(),
+            ),
+            items: _platformPresets.entries.map((entry) {
+              final w = entry.value['width'];
+              final h = entry.value['height'];
+              return DropdownMenuItem(
+                value: entry.key,
+                child: Text(
+                  '${entry.value['label']}  •  $w × $h',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              );
+            }).toList(),
+            onChanged: _isProcessing
+                ? null
+                : (value) {
+                    if (value != null) setState(() => _platformPreset = value);
+                  },
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'طريقة ملاءمة الفيديو داخل المقاس الجديد',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          RadioListTile<bool>(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: true,
+            groupValue: _cropToFill,
+            onChanged: _isProcessing
+                ? null
+                : (value) {
+                    if (value != null) setState(() => _cropToFill = value);
+                  },
+            title: const Text('ملء الإطار (قص الزوائد)'),
+            subtitle: const Text('يملأ الشاشة وقد يقتطع أجزاء من الأطراف'),
+          ),
+          RadioListTile<bool>(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: false,
+            groupValue: _cropToFill,
+            onChanged: _isProcessing
+                ? null
+                : (value) {
+                    if (value != null) setState(() => _cropToFill = value);
+                  },
+            title: const Text('احتواء كامل (إظهار الفيديو كله)'),
+            subtitle: const Text('يحافظ على كامل الصورة مع حواف عند الحاجة'),
+          ),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: accentColor.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              'المقاس الناتج: $width × $height بكسل  •  MP4 / H.264',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            onPressed: _isProcessing
+                ? null
+                : () {
+                    _runVideoOperation(
+                      () => FFmpegService.resizeVideoForPlatform(
+                        input: _importedVideoFile!.path,
+                        width: width,
+                        height: height,
+                        cropToFill: _cropToFill,
+                        crf: _selectedCrf,
+                      ),
+                      'تجهيز الفيديو لمقاس المنصة',
+                    );
+                  },
+            icon: const Icon(Icons.ios_share_rounded),
+            label: const Text('تصدير بالمقاس المختار'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCompressPanel() {
     if (_importedVideoFile == null) return const SizedBox.shrink();
 
@@ -777,6 +897,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               _buildImportPanel(),
               _buildVideoPreviewPanel(),
               _buildTrimPanel(),
+              _buildPlatformExportPanel(),
               _buildCompressPanel(),
               _buildConvertAndExtractPanel(),
               if (_isProcessing) ...[
