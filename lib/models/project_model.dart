@@ -78,10 +78,10 @@ class TimelineBounds {
     required int trimStartMs,
     required int trimEndMs,
   }) {
-    final safeDuration = math.max(minSegmentMs, durationMs);
-    final maxStart = math.max(0, safeDuration - minSegmentMs);
-    final safeStart = trimStartMs.clamp(0, maxStart);
-    final safeEnd = trimEndMs.clamp(safeStart + minSegmentMs, safeDuration);
+    final safeDuration = math.max(minSegmentMs, durationMs).toInt();
+    final maxStart = math.max(0, safeDuration - minSegmentMs).toInt();
+    final safeStart = trimStartMs.clamp(0, maxStart).toInt();
+    final safeEnd = trimEndMs.clamp(safeStart + minSegmentMs, safeDuration).toInt();
 
     return (
       durationMs: safeDuration,
@@ -146,7 +146,7 @@ class VideoClipItem {
         ).trimEndMs;
 
   int get effectiveDurationMs =>
-      (trimEndMs - trimStartMs).clamp(TimelineBounds.minSegmentMs, durationMs);
+      (trimEndMs - trimStartMs).clamp(TimelineBounds.minSegmentMs, durationMs).toInt();
 
   VideoClipItem copyWith({
     String? id,
@@ -229,8 +229,8 @@ class AudioTrackItem {
           trimStartMs: trimStartMs,
           trimEndMs: trimEndMs,
         ).trimEndMs,
-        startOffsetMs = startOffsetMs.clamp(0, TimelineBounds.maxOffsetMs),
-        volume = volume.isFinite ? volume.clamp(0.0, 2.5) : 1.0;
+        startOffsetMs = startOffsetMs.clamp(0, TimelineBounds.maxOffsetMs).toInt(),
+        volume = volume.isFinite ? volume.clamp(0.0, 2.5).toDouble() : 1.0;
 
   int get effectiveDurationMs =>
       (trimEndMs - trimStartMs).clamp(TimelineBounds.minSegmentMs, durationMs);
@@ -316,7 +316,7 @@ class TextOverlayItem {
           math.max(0, startMs) + TimelineBounds.minSegmentMs,
           endMs,
         ),
-        fontSize = fontSize.isFinite ? fontSize.clamp(16.0, 120.0) : 44.0;
+        fontSize = fontSize.isFinite ? fontSize.clamp(16.0, 120.0).toDouble() : 44.0;
 
   int get durationMs => endMs - startMs;
 
@@ -474,7 +474,7 @@ class WeCutProject {
       keepOriginalVideoAudio:
           keepOriginalVideoAudio ?? this.keepOriginalVideoAudio,
       originalVideoVolume: originalVideoVolume != null
-          ? originalVideoVolume.clamp(0.0, 2.0)
+          ? originalVideoVolume.clamp(0.0, 2.0).toDouble()
           : this.originalVideoVolume,
       videoClips: videoClips ?? this.videoClips,
       audioTrack: clearAudioTrack ? null : (audioTrack ?? this.audioTrack),
@@ -572,7 +572,7 @@ class WeCutProject {
       originalVideoVolume: TimelineBounds.parseDouble(
         map['originalVideoVolume'],
         fallback: 0.25,
-      ).clamp(0.0, 2.0),
+      ).clamp(0.0, 2.0).toDouble(),
       videoClips: clips,
       audioTrack: parsedAudio,
       textOverlays: texts,
