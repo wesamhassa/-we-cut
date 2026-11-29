@@ -423,11 +423,28 @@ class FFmpegService {
       throw Exception('تعذر إنشاء صورة النص العربي.');
     }
 
-    final tmpDir = await getTemporaryDirectory();
+    // Keep the overlay in the app's persistent workspace rather than cache.
+    // Android may clear cache files while media processing is running.
+    final docsDir = await getApplicationDocumentsDirectory();
+    final overlayDir = Directory(p.join(docsDir.path, 'WE_CUT', 'overlays'));
+    if (!await overlayDir.exists()) {
+      await overlayDir.create(recursive: true);
+    }
+
     final pngFile = File(
-      p.join(tmpDir.path, 'ar_overlay_${DateTime.now().microsecondsSinceEpoch}.png'),
+      p.join(
+        overlayDir.path,
+        'ar_overlay_${DateTime.now().microsecondsSinceEpoch}.png',
+      ),
     );
-    await pngFile.writeAsBytes(byteData!.buffer.asUint8List(), flush: true);
+    await pngFile.writeAsBytes(
+      byteData.buffer.asUint8List(),
+      flush: true,
+    );
+
+    if (!await pngFile.exists() || await pngFile.length() == 0) {
+      throw Exception('تعذر حفظ صورة النص العربي في مساحة عمل التطبيق.');
+    }
     return pngFile;
   }
 
