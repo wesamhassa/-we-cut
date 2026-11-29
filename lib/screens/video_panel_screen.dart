@@ -1001,6 +1001,7 @@ class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
 
   @override
   void dispose() {
+    _controller.removeListener(_onTick);
     _controller.dispose();
     super.dispose();
   }
