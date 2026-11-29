@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../services/ffmpeg_service.dart';
+import '../services/media_import_service.dart';
 
 class SharedPanelScreen extends StatefulWidget {
   const SharedPanelScreen({super.key});
@@ -59,36 +59,13 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     required String folder,
     required String prefix,
     required String fallbackExt,
-  }) async {
-    final workspace = await _getWorkspace(folder);
-    final ext = p.extension(picked.name).toLowerCase();
-    final safeExt = ext.isEmpty ? fallbackExt : ext;
-    final fileName =
-        '${prefix}_${DateTime.now().microsecondsSinceEpoch}$safeExt';
-    final destination = File(p.join(workspace.path, fileName));
-
-    Uint8List? bytes = picked.bytes;
-
-    if (picked.path != null) {
-      final source = File(picked.path!);
-      if (await source.exists()) {
-        await source.copy(destination.path);
-      } else if (bytes != null) {
-        await destination.writeAsBytes(bytes, flush: true);
-      } else {
-        throw Exception('تعذر الوصول إلى الملف المحدد.');
-      }
-    } else if (bytes != null) {
-      await destination.writeAsBytes(bytes, flush: true);
-    } else {
-      throw Exception('لم يوفر النظام مسار الملف أو بياناته.');
-    }
-
-    if (!await destination.exists() || await destination.length() == 0) {
-      throw Exception('الملف المستورد فارغ أو غير صالح.');
-    }
-
-    return destination;
+  }) {
+    return MediaImportService.importPickedFile(
+      pickedFile: picked,
+      subFolder: folder,
+      prefix: prefix,
+      fallbackExtension: fallbackExt,
+    );
   }
 
   Future<void> _pickMultipleVideos() async {
