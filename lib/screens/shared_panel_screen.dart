@@ -1,0 +1,612 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../services/ffmpeg_service.dart';
+
+class SharedPanelScreen extends StatefulWidget {
+  const SharedPanelScreen({super.key});
+
+  @override
+  State<SharedPanelScreen> createState() => _SharedPanelScreenState();
+}
+
+class _SharedPanelScreenState extends State<SharedPanelScreen> {
+  final TextEditingController _textController = TextEditingController(
+    text: '﴿ أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ ﴾',
+  );
+
+  final List<File> _videosToMerge = [];
+  File? _baseVideoFile;
+  File? _audioTrackFile;
+  File? _exportedFile;
+
+  String _baseVideoName = '';
+  String _audioTrackName = '';
+  double _audioVolume = 1.0;
+  bool _keepOriginalVideoAudio = false;
+  double _originalVideoVolume = 0.25;
+
+  bool _isImporting = false;
+  bool _isProcessing = false;
+  String _statusMessage = '';
+  bool _isError = false;
+
+  static const Color accentColor = Color(0xFF00695C);
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    super.dispose();
+  }
+
+  Future<Directory> _getWorkspace(String folder) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final directory = Directory(p.join(docs.path, 'WE_CUT', folder));
+
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+    return directory;
+  }
+
+  Future<File> _copyPickedFileToWorkspace(
+    PlatformFile picked, {
+    required String folder,
+    required String prefix,
+    required String fallbackExt,
+  }) async {
+    final workspace = await _getWorkspace(folder);
+    final ext = p.extension(picked.name).toLowerCase();
+    final safeExt = ext.isEmpty ? fallbackExt : ext;
+    final fileName =
+        '${prefix}_${DateTime.now().microsecondsSinceEpoch}$safeExt';
+    final destination = File(p.join(workspace.path, fileName));
+
+    Uint8List? bytes = picked.bytes;
+
+    if (picked.path != null) {
+      final source = File(picked.path!);
+      if (await source.exists()) {
+        await source.copy(destination.path);
+      } else if (bytes != null) {
+        await destination.writeAsBytes(bytes, flush: true);
+      } else {
+        throw Exception('تعذر الوصول إلى الملف المحدد.');
+      }
+    } else if (bytes != null) {
+      await destination.writeAsBytes(bytes, flush: true);
+    } else {
+      throw Exception('لم يوفر النظام مسار الملف أو بياناته.');
+    }
+
+    if (!await destination.exists() || await destination.length() == 0) {
+      throw Exception('الملف المستورد فارغ أو غير صالح.');
+    }
+
+    return destination;
+  }
+
+  Future<void> _pickMultipleVideos() async {
+    if (_isImporting || _isProcessing) return;
+
+    setState(() {
+      _isImporting = true;
+      _statusMessage = '';
+      _isError = false;
+    });
+
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.video,
+        allowMultiple: true,
+        withData: false,
+      );
+
+      if (res == null || res.files.isEmpty) return;
+
+      final copiedList = <File>[];
+      for (final picked in res.files) {
+        final safeFile = await _copyPickedFileToWorkspace(
+          picked,
+          folder: 'video',
+          prefix: 'clip',
+          fallbackExt: '.mp4',
+        );
+        copiedList.add(safeFile);
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _videosToMerge.addAll(copiedList);
+        _statusMessage = 'تمت إضافة ${copiedList.length} مقطع فيديو للدمج.';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'تعذر استيراد مقاطع الفيديو:\n$e';
+        _isError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isImporting = false);
+      }
+    }
+  }
+
+  Future<void> _pickBaseVideo() async {
+    if (_isImporting || _isProcessing) return;
+
+    setState(() {
+      _isImporting = true;
+      _statusMessage = '';
+      _isError = false;
+    });
+
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.video,
+        allowMultiple: false,
+        withData: false,
+      );
+
+      if (res == null || res.files.isEmpty) return;
+
+      final picked = res.files.single;
+      final safeFile = await _copyPickedFileToWorkspace(
+        picked,
+        folder: 'video',
+        prefix: 'base',
+        fallbackExt: '.mp4',
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _baseVideoFile = safeFile;
+        _baseVideoName = picked.name;
+        _statusMessage = 'تم تجهيز الفيديو الأساسي بنجاح.';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'تعذر استيراد الفيديو الأساسي:\n$e';
+        _isError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isImporting = false);
+      }
+    }
+  }
+
+  Future<void> _pickAudioTrack() async {
+    if (_isImporting || _isProcessing) return;
+
+    setState(() {
+      _isImporting = true;
+      _statusMessage = '';
+      _isError = false;
+    });
+
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'],
+        allowMultiple: false,
+        withData: true,
+      );
+
+      if (res == null || res.files.isEmpty) return;
+
+      final picked = res.files.single;
+      final safeFile = await _copyPickedFileToWorkspace(
+        picked,
+        folder: 'audio',
+        prefix: 'track',
+        fallbackExt: '.mp3',
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _audioTrackFile = safeFile;
+        _audioTrackName = picked.name;
+        _statusMessage = 'تم تجهيز المسار الصوتي بنجاح.';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'تعذر استيراد الملف الصوتي:\n$e';
+        _isError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isImporting = false);
+      }
+    }
+  }
+
+  Future<File> _saveExport(File source) async {
+    final directory = await _getWorkspace('exports');
+    final destination = File(p.join(directory.path, p.basename(source.path)));
+
+    if (p.equals(source.path, destination.path)) {
+      return source;
+    }
+
+    await source.copy(destination.path);
+    if (!await destination.exists() || await destination.length() == 0) {
+      throw Exception('تعذر حفظ الملف النهائي في مجلد التصدير.');
+    }
+    return destination;
+  }
+
+  Future<void> _runSharedOperation(
+    Future<File> Function() action,
+    String title,
+  ) async {
+    if (_isProcessing) return;
+
+    setState(() {
+      _isProcessing = true;
+      _statusMessage = 'جاري $title... يرجى الانتظار';
+      _isError = false;
+    });
+
+    try {
+      final resultFile = await action();
+      final savedFile = await _saveExport(resultFile);
+
+      if (!mounted) return;
+      setState(() {
+        _exportedFile = savedFile;
+        _statusMessage = 'تم $title بنجاح.\nمكان الحفظ:\n${savedFile.path}';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'حدث خطأ أثناء $title:\n$e';
+        _isError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isProcessing = false);
+      }
+    }
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required IconData icon,
+    required Widget child,
+  }) {
+    return Card(
+      elevation: 2,
+      margin: const EdgeInsets.only(bottom: 14),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: accentColor),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('لوحة الدمج والتصميم'),
+        backgroundColor: accentColor,
+        foregroundColor: Colors.white,
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _sectionCard(
+                title: '1. دمج مقاطع فيديو متعددة',
+                icon: Icons.video_collection_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: (_isImporting || _isProcessing)
+                          ? null
+                          : _pickMultipleVideos,
+                      icon: const Icon(Icons.add_to_queue_rounded),
+                      label: const Text('إضافة مقاطع فيديو للدمج'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accentColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                    if (_videosToMerge.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      ...List.generate(_videosToMerge.length, (index) {
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: CircleAvatar(
+                            radius: 14,
+                            backgroundColor: accentColor,
+                            child: Text(
+                              '${index + 1}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          title: Text(
+                            p.basename(_videosToMerge[index].path),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              color: Colors.red,
+                            ),
+                            onPressed: _isProcessing
+                                ? null
+                                : () {
+                                    setState(() {
+                                      _videosToMerge.removeAt(index);
+                                    });
+                                  },
+                          ),
+                        );
+                      }),
+                      if (_videosToMerge.length >= 2)
+                        ElevatedButton.icon(
+                          onPressed: _isProcessing
+                              ? null
+                              : () => _runSharedOperation(
+                                    () => FFmpegService.mergeVideos(
+                                      inputs: _videosToMerge
+                                          .map((f) => f.path)
+                                          .toList(),
+                                    ),
+                                    'دمج المقاطع',
+                                  ),
+                          icon: const Icon(Icons.merge_type_rounded),
+                          label: Text(
+                            'دمج (${_videosToMerge.length}) مقاطع الآن',
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF1B5E20),
+                            foregroundColor: Colors.white,
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              _sectionCard(
+                title: '2. مسار الفيديو والصوت المستقل',
+                icon: Icons.music_video_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: (_isImporting || _isProcessing)
+                          ? null
+                          : _pickBaseVideo,
+                      icon: const Icon(Icons.movie_rounded),
+                      label: Text(
+                        _baseVideoFile == null
+                            ? 'اختر الفيديو الأساسي'
+                            : 'الفيديو: $_baseVideoName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: (_isImporting || _isProcessing)
+                          ? null
+                          : _pickAudioTrack,
+                      icon: const Icon(Icons.audiotrack_rounded),
+                      label: Text(
+                        _audioTrackFile == null
+                            ? 'اختر التلاوة أو المقطع الصوتي'
+                            : 'الصوت: $_audioTrackName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (_baseVideoFile != null && _audioTrackFile != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'مستوى صوت التلاوة: ${(_audioVolume * 100).toInt()}%',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      Slider(
+                        value: _audioVolume,
+                        min: 0.2,
+                        max: 2.0,
+                        activeColor: accentColor,
+                        onChanged: _isProcessing
+                            ? null
+                            : (v) => setState(() => _audioVolume = v),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'إبقاء الصوت الأصلي للفيديو في الخلفية',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                        value: _keepOriginalVideoAudio,
+                        activeColor: accentColor,
+                        onChanged: _isProcessing
+                            ? null
+                            : (val) =>
+                                setState(() => _keepOriginalVideoAudio = val),
+                      ),
+                      if (_keepOriginalVideoAudio) ...[
+                        Text(
+                          'مستوى صوت الفيديو الأصلي: ${(_originalVideoVolume * 100).toInt()}%',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        Slider(
+                          value: _originalVideoVolume,
+                          min: 0.05,
+                          max: 1.0,
+                          activeColor: accentColor,
+                          onChanged: _isProcessing
+                              ? null
+                              : (v) => setState(() => _originalVideoVolume = v),
+                        ),
+                      ],
+                      ElevatedButton.icon(
+                        onPressed: _isProcessing
+                            ? null
+                            : () => _runSharedOperation(
+                                  () => FFmpegService.mergeAudioToVideo(
+                                    videoPath: _baseVideoFile!.path,
+                                    audioPath: _audioTrackFile!.path,
+                                    audioVolume: _audioVolume,
+                                    keepOriginalVideoAudio:
+                                        _keepOriginalVideoAudio,
+                                    originalAudioVolume: _originalVideoVolume,
+                                  ),
+                                  'دمج الصوت مع الفيديو',
+                                ),
+                        icon: const Icon(Icons.layers_rounded),
+                        label: const Text('دمج الصوت مع الفيديو الآن'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: accentColor,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              _sectionCard(
+                title: '3. مسار النصوص والآيات القرآنية',
+                icon: Icons.text_fields_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _textController,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        labelText: 'الآية القرآنية أو الذكر',
+                        hintText: 'اكتب النص المراد إضافته على الفيديو...',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: (_isProcessing || _baseVideoFile == null)
+                          ? null
+                          : () {
+                              final txt = _textController.text.trim();
+                              if (txt.isEmpty) return;
+                              _runSharedOperation(
+                                () => FFmpegService.addTextToVideo(
+                                  input: _baseVideoFile!.path,
+                                  text: txt,
+                                ),
+                                'إضافة النص على الفيديو',
+                              );
+                            },
+                      icon: const Icon(Icons.auto_fix_high_rounded),
+                      label: const Text('إضافة النص فوق الفيديو الأساسي'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accentColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_isProcessing) ...[
+                const SizedBox(height: 12),
+                const LinearProgressIndicator(color: accentColor),
+                const SizedBox(height: 8),
+                const Text(
+                  'جاري تنفيذ عملية الدمج والتصدير...',
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              if (_statusMessage.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _isError ? Colors.red.shade50 : Colors.teal.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color:
+                          _isError ? Colors.red.shade300 : Colors.teal.shade300,
+                    ),
+                  ),
+                  child: Text(
+                    _statusMessage,
+                    textDirection: TextDirection.rtl,
+                    style: TextStyle(
+                      color:
+                          _isError ? Colors.red.shade900 : Colors.teal.shade900,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+              if (_exportedFile != null) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(
+                      Icons.check_circle,
+                      color: Colors.green,
+                    ),
+                    title: const Text('الملف النهائي جاهز'),
+                    subtitle: Text(p.basename(_exportedFile!.path)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
