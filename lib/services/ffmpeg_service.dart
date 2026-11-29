@@ -160,6 +160,9 @@ class FFmpegService {
     }
 
     final cleanExt = targetExt.toLowerCase().replaceAll('.', '');
+    if (!_audioExtensions.contains(cleanExt)) {
+      throw Exception('صيغة الصوت المطلوبة غير مدعومة.');
+    }
     final out = await _buildOutputPath('extracted_audio', cleanExt, folder: 'audio');
     final codec = _audioCodecArgs(cleanExt);
 
@@ -176,6 +179,12 @@ class FFmpegService {
     final cleanExt = targetExt.toLowerCase().replaceAll('.', '');
     if (cleanExt.isEmpty) {
       throw Exception('يرجى تحديد صيغة تصدير صالحة.');
+    }
+
+    const videoExtensions = {'mp4', 'mov', 'mkv', 'webm', 'avi'};
+    if (!_audioExtensions.contains(cleanExt) &&
+        !videoExtensions.contains(cleanExt)) {
+      throw Exception('صيغة التصدير غير مدعومة.');
     }
 
     if (_audioExtensions.contains(cleanExt)) {
@@ -408,6 +417,11 @@ class FFmpegService {
       canvasHeight.toInt(),
     );
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+    if (byteData == null) {
+      throw Exception('تعذر إنشاء صورة النص العربي.');
+    }
 
     final tmpDir = await getTemporaryDirectory();
     final pngFile = File(
