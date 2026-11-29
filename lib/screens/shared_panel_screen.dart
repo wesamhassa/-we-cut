@@ -36,7 +36,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
   String _statusMessage = '';
   bool _isError = false;
 
-  static const Color accentColor = Color(0xFF075B50);
+  static const Color accentColor = Color(0xFF4A91C2);
 
   @override
   void dispose() {
@@ -269,7 +269,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
       margin: const EdgeInsets.only(bottom: 14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: Color(0xFFE5E9E1)),
+        side: const BorderSide(color: Color(0xFFDCE8F0)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -385,7 +385,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                             'دمج (${_videosToMerge.length}) مقاطع الآن',
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF1B5E20),
+                            backgroundColor: const Color(0xFF4A91C2),
                             foregroundColor: Colors.white,
                           ),
                         ),
@@ -550,7 +550,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: _isError ? Colors.red.shade50 : const Color(0xFFEAF2EC),
+                    color: _isError ? Colors.red.shade50 : const Color(0xFFEAF4FA),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color:
@@ -562,7 +562,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                     textDirection: TextDirection.rtl,
                     style: TextStyle(
                       color:
-                          _isError ? Colors.red.shade900 : const Color(0xFF063F39),
+                          _isError ? Colors.red.shade900 : const Color(0xFF285E83),
                       fontSize: 12,
                     ),
                   ),
