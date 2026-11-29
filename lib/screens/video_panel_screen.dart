@@ -174,12 +174,23 @@ $e';
 
   Future<void> _openFullscreenPreview() async {
     final file = _importedVideoFile;
-    if (file == null || _isProcessing) return;
+    final ctrl = _controller;
+    if (file == null || ctrl == null || _isProcessing) return;
+    final wasPlaying = ctrl.value.isPlaying;
+    final position = ctrl.value.position;
+    await ctrl.pause();
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => _FullscreenVideoPreview(videoFile: file),
+        builder: (_) => _FullscreenVideoPreview(
+          videoFile: file,
+          initialPosition: position,
+          resumeOnReturn: wasPlaying,
+        ),
       ),
     );
+    if (!mounted || _controller != ctrl) return;
+    if (wasPlaying) await ctrl.play();
   }
 
   Future<void> _togglePlayPause() async {
@@ -979,40 +990,156 @@ $e';
 }
 
 class _FullscreenVideoPreview extends StatefulWidget {
-  const _FullscreenVideoPreview({required this.videoFile});
+  const _FullscreenVideoPreview({
+    required this.videoFile,
+    required this.initialPosition,
+    required this.resumeOnReturn,
+  });
 
   final File videoFile;
+  final Duration initialPosition;
+  final bool resumeOnReturn;
 
   @override
   State<_FullscreenVideoPreview> createState() => _FullscreenVideoPreviewState();
 }
 
 class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
-  late final VideoPlayerController _controller;
+  late VideoPlayerController _controller;
+  late final File _sourceFile;
+  File? _proxyFile;
   bool _ready = false;
+  bool _isChangingQuality = false;
   String? _error;
+  String _quality = 'original';
+  double _volume = 1;
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.file(widget.videoFile);
+    _sourceFile = widget.videoFile;
+    _controller = VideoPlayerController.file(_sourceFile);
     _controller.addListener(_onTick);
     _initialize();
   }
 
   void _onTick() {
-    if (mounted) setState(() {});
+    if (!mounted || !_controller.value.isInitialized) return;
+    setState(() {
+      _position = _controller.value.position;
+      _duration = _controller.value.duration;
+    });
   }
 
   Future<void> _initialize() async {
     try {
       await _controller.initialize();
+      await _controller.setVolume(_volume);
+      if (widget.initialPosition > Duration.zero) {
+        await _controller.seekTo(widget.initialPosition);
+      }
       if (!mounted) return;
-      setState(() => _ready = true);
+      setState(() {
+        _ready = true;
+        _position = _controller.value.position;
+        _duration = _controller.value.duration;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
     }
+  }
+
+  Future<void> _changeQuality(String? quality) async {
+    if (quality == null || quality == _quality || _isChangingQuality) return;
+    if (quality == 'original') {
+      await _replaceController(_sourceFile, quality);
+      return;
+    }
+
+    final dimensions = quality == '480'
+        ? const [854, 480]
+        : const [1280, 720];
+    setState(() {
+      _isChangingQuality = true;
+      _error = null;
+    });
+
+    try {
+      final proxy = await FFmpegService.createVideoPreviewProxy(
+        input: _sourceFile.path,
+        maxWidth: dimensions[0],
+        maxHeight: dimensions[1],
+      );
+      if (!mounted) return;
+      _proxyFile = proxy;
+      await _replaceController(proxy, quality);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'تعذر تجهيز نسخة المعاينة: $e';
+        _isChangingQuality = false;
+      });
+    }
+  }
+
+  Future<void> _replaceController(File file, String quality) async {
+    final old = _controller;
+    final position = old.value.isInitialized ? old.value.position : Duration.zero;
+    final wasPlaying = old.value.isInitialized && old.value.isPlaying;
+    old.removeListener(_onTick);
+    await old.dispose();
+
+    final next = VideoPlayerController.file(file);
+    _controller = next;
+    next.addListener(_onTick);
+
+    try {
+      await next.initialize();
+      await next.setVolume(_volume);
+      final safePosition = position < next.value.duration
+          ? position
+          : Duration.zero;
+      await next.seekTo(safePosition);
+      if (wasPlaying) await next.play();
+      if (!mounted) return;
+      setState(() {
+        _quality = quality;
+        _ready = true;
+        _isChangingQuality = false;
+        _error = null;
+        _position = next.value.position;
+        _duration = next.value.duration;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'تعذر تشغيل جودة المعاينة المختارة: $e';
+        _isChangingQuality = false;
+      });
+    }
+  }
+
+  Future<void> _seekBy(int seconds) async {
+    if (!_ready || _duration <= Duration.zero) return;
+    final target = _position + Duration(seconds: seconds);
+    final clamped = target < Duration.zero
+        ? Duration.zero
+        : target > _duration
+            ? _duration
+            : target;
+    await _controller.seekTo(clamped);
+  }
+
+  String _formatTime(Duration value) {
+    final minutes = value.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = value.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final hours = value.inHours;
+    return hours > 0
+        ? '${hours.toString().padLeft(2, '0')}:$minutes:$seconds'
+        : '$minutes:$seconds';
   }
 
   @override
@@ -1024,51 +1151,183 @@ class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
 
   @override
   Widget build(BuildContext context) {
+    final maxMs = _duration.inMilliseconds > 0
+        ? _duration.inMilliseconds.toDouble()
+        : 1.0;
+    final currentMs = _position.inMilliseconds
+        .toDouble()
+        .clamp(0.0, maxMs)
+        .toDouble();
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: const Text('معاينة الفيديو — Full HD'),
+        title: const Text('معاينة الفيديو'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: DropdownButton<String>(
+              value: _quality,
+              dropdownColor: const Color(0xFF202020),
+              style: const TextStyle(color: Colors.white),
+              underline: const SizedBox.shrink(),
+              items: const [
+                DropdownMenuItem(
+                  value: 'original',
+                  child: Text('الأصلية'),
+                ),
+                DropdownMenuItem(value: '720', child: Text('720p')),
+                DropdownMenuItem(value: '480', child: Text('480p')),
+              ],
+              onChanged: _isChangingQuality ? null : _changeQuality,
+            ),
+          ),
+        ],
       ),
-      body: Center(
+      body: SafeArea(
         child: _error != null
-            ? Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  'تعذر تشغيل المعاينة: $_error',
-                  style: const TextStyle(color: Colors.white),
-                  textAlign: TextAlign.center,
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(color: Colors.white),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               )
-            : !_ready
-                ? const CircularProgressIndicator(color: Colors.white)
-                : AspectRatio(
-                    aspectRatio: _controller.value.aspectRatio > 0
-                        ? _controller.value.aspectRatio
-                        : 16 / 9,
-                    child: Stack(
-                      alignment: Alignment.center,
+            : !_ready || _isChangingQuality
+                ? const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        VideoPlayer(_controller),
-                        IconButton(
-                          onPressed: () {
-                            setState(() {
-                              _controller.value.isPlaying
-                                  ? _controller.pause()
-                                  : _controller.play();
-                            });
-                          },
-                          iconSize: 64,
-                          color: Colors.white,
-                          icon: Icon(
-                            _controller.value.isPlaying
-                                ? Icons.pause_circle_filled
-                                : Icons.play_circle_fill,
-                          ),
+                        CircularProgressIndicator(color: Colors.white),
+                        SizedBox(height: 12),
+                        Text(
+                          'جاري تجهيز المعاينة...',
+                          style: TextStyle(color: Colors.white),
                         ),
                       ],
                     ),
+                  )
+                : Column(
+                    children: [
+                      Expanded(
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio: _controller.value.aspectRatio > 0
+                                ? _controller.value.aspectRatio
+                                : 16 / 9,
+                            child: VideoPlayer(_controller),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Slider(
+                              value: currentMs,
+                              min: 0,
+                              max: maxMs,
+                              activeColor: const Color(0xFF4A91C2),
+                              inactiveColor: Colors.white24,
+                              onChanged: (value) => _controller.seekTo(
+                                Duration(milliseconds: value.round()),
+                              ),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  _formatTime(_position),
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                                Text(
+                                  _formatTime(_duration),
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                IconButton(
+                                  tooltip: 'الرجوع 10 ثوانٍ',
+                                  onPressed: () => _seekBy(-10),
+                                  color: Colors.white,
+                                  icon: const Icon(Icons.replay_10_rounded),
+                                  iconSize: 34,
+                                ),
+                                const SizedBox(width: 22),
+                                IconButton(
+                                  tooltip: _controller.value.isPlaying
+                                      ? 'إيقاف مؤقت'
+                                      : 'تشغيل',
+                                  onPressed: () {
+                                    _controller.value.isPlaying
+                                        ? _controller.pause()
+                                        : _controller.play();
+                                  },
+                                  color: Colors.white,
+                                  iconSize: 52,
+                                  icon: Icon(
+                                    _controller.value.isPlaying
+                                        ? Icons.pause_circle_filled_rounded
+                                        : Icons.play_circle_fill_rounded,
+                                  ),
+                                ),
+                                const SizedBox(width: 22),
+                                IconButton(
+                                  tooltip: 'التقديم 10 ثوانٍ',
+                                  onPressed: () => _seekBy(10),
+                                  color: Colors.white,
+                                  icon: const Icon(Icons.forward_10_rounded),
+                                  iconSize: 34,
+                                ),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.volume_down_rounded,
+                                  color: Colors.white70,
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: _volume,
+                                    min: 0,
+                                    max: 1,
+                                    activeColor: const Color(0xFF4A91C2),
+                                    onChanged: (value) {
+                                      setState(() => _volume = value);
+                                      _controller.setVolume(value);
+                                    },
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.volume_up_rounded,
+                                  color: Colors.white70,
+                                ),
+                              ],
+                            ),
+                            Text(
+                              _quality == 'original'
+                                  ? 'المعاينة بالدقة الأصلية'
+                                  : 'نسخة معاينة مخفّضة إلى ${_quality}p — ملف التصدير الأصلي لا يتأثر',
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 11,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
       ),
     );
