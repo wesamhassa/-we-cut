@@ -134,7 +134,8 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _statusMessage = 'تعذر استيراد ملف الفيديو:\n$e';
+        _statusMessage = 'تعذر استيراد ملف الفيديو:
+$e';
         _isError = true;
       });
     } finally {
@@ -290,13 +291,16 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       setState(() {
         _processedOutputFile = savedFile;
         _statusMessage =
-            'تم $actionLabel بنجاح.\nمكان الحفظ:\n${savedFile.path}';
+            'تم $actionLabel بنجاح.
+مكان الحفظ:
+${savedFile.path}';
         _isError = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _statusMessage = 'حدث خطأ أثناء $actionLabel:\n$e';
+        _statusMessage = 'حدث خطأ أثناء $actionLabel:
+$e';
         _isError = true;
       });
     } finally {
@@ -448,7 +452,14 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    FittedBox(\n                      fit: BoxFit.contain,\n                      child: SizedBox(\n                        width: ctrl.value.size.width,\n                        height: ctrl.value.size.height,\n                        child: VideoPlayer(ctrl),\n                      ),\n                    ),
+                    FittedBox(
+                      fit: BoxFit.contain,
+                      child: SizedBox(
+                        width: ctrl.value.size.width,
+                        height: ctrl.value.size.height,
+                        child: VideoPlayer(ctrl),
+                      ),
+                    ),
                     GestureDetector(
                       onTap: _togglePlayPause,
                       child: Container(
@@ -965,7 +976,8 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       ),
     );
   }
-}\n
+}
+
 class _FullscreenVideoPreview extends StatefulWidget {
   const _FullscreenVideoPreview({required this.videoFile});
 
@@ -988,7 +1000,11 @@ class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
     _initialize();
   }
 
-  void _onTick() {\n    if (mounted) setState(() {});\n  }\n\n  Future<void> _initialize() async {
+  void _onTick() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _initialize() async {
     try {
       await _controller.initialize();
       if (!mounted) return;
