@@ -4,7 +4,8 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.2.0 <4.0.0'
+  sdk: '>=3.11.0 <4.0.0'
+  flutter: '>=3.41.0'
 
 dependencies:
   flutter:
@@ -15,7 +16,7 @@ dependencies:
   just_audio: ^0.9.42
   file_picker: ^8.3.7
   image_picker: ^1.1.2
-  ffmpeg_kit_flutter_new: ^4.7.1
+  ffmpeg_kit_flutter_new: ^4.7.2
   path_provider: ^2.1.5
   path: ^1.9.1
   provider: ^6.1.2
