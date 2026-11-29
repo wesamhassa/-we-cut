@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -9,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../services/ffmpeg_service.dart';
+import '../services/media_import_service.dart';
 
 class AudioPanelScreen extends StatefulWidget {
   const AudioPanelScreen({super.key});
@@ -114,33 +114,12 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       if (result == null || result.files.isEmpty) return;
 
       final picked = result.files.single;
-      final workspace = await _getWorkspace('audio');
-      final extension = p.extension(picked.name).toLowerCase();
-      final safeExtension = extension.isEmpty ? '.mp3' : extension;
-      final fileName =
-          'audio_${DateTime.now().microsecondsSinceEpoch}$safeExtension';
-      final destination = File(p.join(workspace.path, fileName));
-
-      Uint8List? bytes = picked.bytes;
-
-      if (picked.path != null) {
-        final source = File(picked.path!);
-        if (await source.exists()) {
-          await source.copy(destination.path);
-        } else if (bytes != null) {
-          await destination.writeAsBytes(bytes, flush: true);
-        } else {
-          throw Exception('تعذر قراءة الملف المحدد.');
-        }
-      } else if (bytes != null) {
-        await destination.writeAsBytes(bytes, flush: true);
-      } else {
-        throw Exception('لم يوفر النظام مسار الملف أو بياناته.');
-      }
-
-      if (!await destination.exists() || await destination.length() == 0) {
-        throw Exception('الملف المستورد فارغ أو غير صالح.');
-      }
+      final destination = await MediaImportService.importPickedFile(
+        pickedFile: picked,
+        subFolder: 'audio',
+        prefix: 'audio',
+        fallbackExtension: '.mp3',
+      );
 
       await _player.stop();
 
