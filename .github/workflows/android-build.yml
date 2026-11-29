@@ -23,6 +23,18 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --platforms=android --project-name we_cut --org com.wecut .
 
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
       - name: Install dependencies
         run: flutter pub get
 
