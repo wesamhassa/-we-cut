@@ -1,0 +1,427 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+class FFmpegService {
+  static const List<String> _audioExtensions = [
+    'mp3',
+    'm4a',
+    'aac',
+    'wav',
+    'ogg',
+    'opus',
+    'flac',
+  ];
+
+  static Future<String> _buildOutputPath(
+    String prefix,
+    String ext, {
+    String folder = 'processed',
+  }) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final workDir = Directory(p.join(docs.path, 'WE_CUT', folder));
+
+    if (!await workDir.exists()) {
+      await workDir.create(recursive: true);
+    }
+
+    final cleanExt = ext.toLowerCase().replaceAll('.', '');
+    final timestamp = DateTime.now().microsecondsSinceEpoch;
+    return p.join(workDir.path, '${prefix}_${timestamp}.$cleanExt');
+  }
+
+  static Future<void> _validateInputFile(String filePath) async {
+    if (filePath.trim().isEmpty) {
+      throw Exception('مسار الملف المدخل فارغ.');
+    }
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw Exception('الملف غير موجود في المسار المحدد.');
+    }
+    if (await file.length() == 0) {
+      throw Exception('الملف المدخل فارغ أو تالف (0 بايت).');
+    }
+  }
+
+  static void _validateTimeRange(Duration start, Duration end) {
+    if (start < Duration.zero) {
+      throw Exception('وقت البداية لا يمكن أن يكون أقل من الصفر.');
+    }
+    if (end <= start) {
+      throw Exception('وقت النهاية يجب أن يكون أكبر من وقت البداية.');
+    }
+    if ((end - start).inMilliseconds < 200) {
+      throw Exception('مدة المقطع المحدد قصيرة جداً (الحد الأدنى 0.2 ثانية).');
+    }
+  }
+
+  static Future<File> _execute(String command, String outputPath) async {
+    final output = File(outputPath);
+
+    try {
+      final session = await FFmpegKit.execute(command);
+      final returnCode = await session.getReturnCode();
+
+      if (ReturnCode.isSuccess(returnCode)) {
+        if (await output.exists() && await output.length() > 0) {
+          return output;
+        }
+        throw Exception('انتهت المعالجة دون إنشاء ملف صالح.');
+      }
+
+      final String? rawLogs = await session.getLogsAsString();
+      final logs = rawLogs ?? '';
+      final shortLog =
+          logs.length > 700 ? logs.substring(logs.length - 700) : logs;
+
+      throw Exception('فشلت معالجة FFmpeg:\n$shortLog');
+    } catch (e) {
+      if (await output.exists()) {
+        await output.delete();
+      }
+      rethrow;
+    }
+  }
+
+  static Future<bool> _hasAudioStream(String mediaPath) async {
+    try {
+      final session = await FFprobeKit.getMediaInformation(mediaPath);
+      final info = session.getMediaInformation();
+      if (info == null) return false;
+      return info.getStreams().any((stream) => stream.getType() == 'audio');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String _audioCodecArgs(String ext) {
+    switch (ext.toLowerCase()) {
+      case 'mp3':
+        return '-c:a libmp3lame -q:a 2';
+      case 'wav':
+        return '-c:a pcm_s16le';
+      case 'flac':
+        return '-c:a flac';
+      case 'ogg':
+        return '-c:a libvorbis -q:a 4';
+      case 'm4a':
+      case 'aac':
+      default:
+        return '-c:a aac -b:a 192k';
+    }
+  }
+
+  static Future<File> trimAudio({
+    required String input,
+    required Duration start,
+    required Duration end,
+    String ext = 'mp3',
+  }) async {
+    await _validateInputFile(input);
+    _validateTimeRange(start, end);
+
+    final cleanExt = ext.toLowerCase().replaceAll('.', '');
+    if (!_audioExtensions.contains(cleanExt)) {
+      throw Exception('صيغة الصوت غير مدعومة.');
+    }
+
+    final duration = end - start;
+    final out = await _buildOutputPath('audio_trim', cleanExt, folder: 'audio');
+    final codec = _audioCodecArgs(cleanExt);
+
+    final cmd =
+        '-y '
+        '-ss ${_formatTimestamp(start)} '
+        '-i "$input" '
+        '-t ${_formatTimestamp(duration)} '
+        '-vn $codec '
+        '-map 0:a:0 '
+        '"$out"';
+
+    return _execute(cmd, out);
+  }
+
+  static Future<File> extractAudio({
+    required String videoPath,
+    String targetExt = 'mp3',
+  }) async {
+    await _validateInputFile(videoPath);
+
+    final hasAudio = await _hasAudioStream(videoPath);
+    if (!hasAudio) {
+      throw Exception('الفيديو المحدد لا يحتوي على مسار صوتي لاستخراجه.');
+    }
+
+    final cleanExt = targetExt.toLowerCase().replaceAll('.', '');
+    final out = await _buildOutputPath('extracted_audio', cleanExt, folder: 'audio');
+    final codec = _audioCodecArgs(cleanExt);
+
+    final cmd = '-y -i "$videoPath" -vn $codec "$out"';
+    return _execute(cmd, out);
+  }
+
+  static Future<File> convertFormat({
+    required String input,
+    required String targetExt,
+  }) async {
+    await _validateInputFile(input);
+
+    final cleanExt = targetExt.toLowerCase().replaceAll('.', '');
+    if (cleanExt.isEmpty) {
+      throw Exception('يرجى تحديد صيغة تصدير صالحة.');
+    }
+
+    if (_audioExtensions.contains(cleanExt)) {
+      final hasAudio = await _hasAudioStream(input);
+      if (!hasAudio) {
+        throw Exception('الملف لا يحتوي على مسار صوتي.');
+      }
+
+      final out = await _buildOutputPath('audio_conv', cleanExt, folder: 'audio');
+      final codec = _audioCodecArgs(cleanExt);
+      final cmd = '-y -i "$input" -vn $codec "$out"';
+      return _execute(cmd, out);
+    }
+
+    final out = await _buildOutputPath('video_conv', cleanExt, folder: 'video');
+    final cmd =
+        '-y -i "$input" -c:v libx264 -preset veryfast -crf 23 '
+        '-c:a aac -b:a 192k -movflags +faststart "$out"';
+    return _execute(cmd, out);
+  }
+
+  static Future<File> trimVideo({
+    required String input,
+    required Duration start,
+    required Duration end,
+  }) async {
+    await _validateInputFile(input);
+    _validateTimeRange(start, end);
+
+    final duration = end - start;
+    final out = await _buildOutputPath('video_trim', 'mp4', folder: 'video');
+    final cmd =
+        '-y -ss ${_formatTimestamp(start)} -i "$input" '
+        '-t ${_formatTimestamp(duration)} '
+        '-c:v libx264 -preset veryfast -crf 23 '
+        '-c:a aac -b:a 192k -movflags +faststart "$out"';
+
+    return _execute(cmd, out);
+  }
+
+  static Future<File> compressVideo({
+    required String input,
+    int crf = 28,
+  }) async {
+    await _validateInputFile(input);
+
+    final safeCrf = crf.clamp(18, 40);
+    final out = await _buildOutputPath('video_compressed', 'mp4', folder: 'video');
+    final cmd =
+        '-y -i "$input" -c:v libx264 -crf $safeCrf -preset veryfast '
+        '-c:a aac -b:a 128k -movflags +faststart "$out"';
+
+    return _execute(cmd, out);
+  }
+
+  static Future<File> mergeVideos({required List<String> inputs}) async {
+    if (inputs.length < 2) {
+      throw Exception('يرجى اختيار مقطعي فيديو على الأقل لإتمام الدمج.');
+    }
+
+    for (final path in inputs) {
+      await _validateInputFile(path);
+    }
+
+    final out = await _buildOutputPath('merged_video', 'mp4', folder: 'exports');
+    final inputArgs = StringBuffer();
+    final filterParts = StringBuffer();
+    final concatInputs = StringBuffer();
+
+    for (int i = 0; i < inputs.length; i++) {
+      inputArgs.write('-i "${inputs[i]}" ');
+      final hasAudio = await _hasAudioStream(inputs[i]);
+
+      filterParts.write(
+        '[$i:v]scale=1280:720:force_original_aspect_ratio=decrease,'
+        'pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v$i];',
+      );
+
+      if (hasAudio) {
+        filterParts.write(
+          '[$i:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a$i];',
+        );
+      } else {
+        filterParts.write(
+          'anullsrc=channel_layout=stereo:sample_rate=44100[a$i];',
+        );
+      }
+      concatInputs.write('[v$i][a$i]');
+    }
+
+    filterParts.write('${concatInputs}concat=n=${inputs.length}:v=1:a=1[outv][outa]');
+
+    final cmd =
+        '-y ${inputArgs.toString()} '
+        '-filter_complex "${filterParts.toString()}" '
+        '-map "[outv]" -map "[outa]" '
+        '-c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 192k '
+        '-movflags +faststart -shortest "$out"';
+
+    return _execute(cmd, out);
+  }
+
+  static Future<File> mergeAudioToVideo({
+    required String videoPath,
+    required String audioPath,
+    double audioVolume = 1.0,
+    bool keepOriginalVideoAudio = false,
+    double originalAudioVolume = 0.25,
+  }) async {
+    await _validateInputFile(videoPath);
+    await _validateInputFile(audioPath);
+
+    if (!audioVolume.isFinite || !originalAudioVolume.isFinite) {
+      throw Exception('مستوى الصوت غير صالح.');
+    }
+
+    if (!await _hasAudioStream(audioPath)) {
+      throw Exception('الملف الصوتي المحدد لا يحتوي على مسار صوتي.');
+    }
+
+    final safeVol = audioVolume.clamp(0.0, 3.0).toStringAsFixed(2);
+    final out = await _buildOutputPath('mixed_video', 'mp4', folder: 'exports');
+
+    final videoHasAudio = keepOriginalVideoAudio && await _hasAudioStream(videoPath);
+
+    if (videoHasAudio) {
+      final origVol = originalAudioVolume.clamp(0.0, 2.0).toStringAsFixed(2);
+      final cmd =
+          '-y -i "$videoPath" -i "$audioPath" '
+          '-filter_complex "[0:a]volume=$origVol[va];[1:a]volume=$safeVol[aa];'
+          '[va][aa]amix=inputs=2:duration=shortest:dropout_transition=2[aout]" '
+          '-map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k '
+          '-movflags +faststart -shortest "$out"';
+      return _execute(cmd, out);
+    }
+
+    final cmd =
+        '-y -i "$videoPath" -i "$audioPath" '
+        '-filter_complex "[1:a]volume=$safeVol[aout]" '
+        '-map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k '
+        '-movflags +faststart -shortest "$out"';
+
+    return _execute(cmd, out);
+  }
+
+  static Future<File> addTextToVideo({
+    required String input,
+    required String text,
+    Color textColor = Colors.white,
+    double fontSize = 44,
+    bool bottomPosition = true,
+  }) async {
+    await _validateInputFile(input);
+
+    final cleanText = text.trim();
+    if (cleanText.isEmpty) {
+      throw Exception('يرجى إدخال نص صالح لإضافته على الفيديو.');
+    }
+
+    final overlayPng = await _renderArabicTextOverlayPng(
+      text: cleanText,
+      textColor: textColor,
+      fontSize: fontSize,
+    );
+
+    try {
+      final out = await _buildOutputPath('text_video', 'mp4', folder: 'exports');
+      final yPos = bottomPosition ? 'H-h-60' : '(H-h)/2';
+
+      final cmd =
+          '-y -i "$input" -i "${overlayPng.path}" '
+          '-filter_complex "[1:v][0:v]scale2ref=w=iw*0.86:h=-1[ovr][base];'
+          '[base][ovr]overlay=(W-w)/2:$yPos" '
+          '-c:v libx264 -preset veryfast -crf 23 -c:a copy '
+          '-movflags +faststart "$out"';
+
+      return _execute(cmd, out);
+    } finally {
+      if (await overlayPng.exists()) {
+        await overlayPng.delete();
+      }
+    }
+  }
+
+  static Future<File> _renderArabicTextOverlayPng({
+    required String text,
+    required Color textColor,
+    required double fontSize,
+  }) async {
+    const double canvasWidth = 1080;
+    const double padding = 32;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+
+    final style = GoogleFonts.amiri(
+      color: textColor,
+      fontSize: fontSize,
+      fontWeight: FontWeight.bold,
+      height: 1.6,
+      shadows: const [
+        Shadow(blurRadius: 8, color: Colors.black87, offset: Offset(2, 2)),
+      ],
+    );
+
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.rtl,
+      textAlign: TextAlign.center,
+    );
+
+    painter.layout(maxWidth: canvasWidth - (padding * 2));
+    final double canvasHeight = painter.height + (padding * 2);
+
+    final bgPaint = Paint()..color = const Color.fromRGBO(0, 0, 0, 0.45);
+    final roundedRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, 0, canvasWidth, canvasHeight),
+      const Radius.circular(24),
+    );
+    canvas.drawRRect(roundedRect, bgPaint);
+
+    painter.paint(
+      canvas,
+      Offset((canvasWidth - painter.width) / 2, padding),
+    );
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(
+      canvasWidth.toInt(),
+      canvasHeight.toInt(),
+    );
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+
+    final tmpDir = await getTemporaryDirectory();
+    final pngFile = File(
+      p.join(tmpDir.path, 'ar_overlay_${DateTime.now().microsecondsSinceEpoch}.png'),
+    );
+    await pngFile.writeAsBytes(byteData!.buffer.asUint8List(), flush: true);
+    return pngFile;
+  }
+
+  static String _formatTimestamp(Duration duration) {
+    final hours = duration.inHours.toString().padLeft(2, '0');
+    final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final millis = duration.inMilliseconds.remainder(1000).toString().padLeft(3, '0');
+    return '$hours:$minutes:$seconds.$millis';
+  }
+}
