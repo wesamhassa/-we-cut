@@ -248,6 +248,33 @@ class FFmpegService {
     return _execute(cmd, out);
   }
 
+  /// Creates a lower-resolution temporary proxy for smoother editing preview.
+  /// The original source is never modified.
+  static Future<File> createVideoPreviewProxy({
+    required String input,
+    required int maxWidth,
+    required int maxHeight,
+  }) async {
+    await _validateInputFile(input);
+    if (maxWidth < 240 || maxHeight < 240 ||
+        maxWidth > 1920 || maxHeight > 1920 ||
+        maxWidth.isOdd || maxHeight.isOdd) {
+      throw Exception('أبعاد معاينة الفيديو غير صالحة.');
+    }
+
+    final out = await _buildOutputPath(
+      'preview_${maxWidth}x${maxHeight}',
+      'mp4',
+      folder: 'preview',
+    );
+    final scale = 'scale=$maxWidth:$maxHeight:'
+        'force_original_aspect_ratio=decrease:force_divisible_by=2';
+    final cmd = '-y -i "$input" -vf "$scale,setsar=1,format=yuv420p" '
+        '-map 0:v:0 -map 0:a? -c:v libx264 -preset ultrafast -crf 30 '
+        '-c:a aac -b:a 96k -movflags +faststart "$out"';
+    return _execute(cmd, out);
+  }
+
   static Future<File> resizeVideoForPlatform({
     required String input,
     required int width,
