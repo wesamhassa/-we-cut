@@ -233,7 +233,7 @@ class AudioTrackItem {
         volume = volume.isFinite ? volume.clamp(0.0, 2.5).toDouble() : 1.0;
 
   int get effectiveDurationMs =>
-      (trimEndMs - trimStartMs).clamp(TimelineBounds.minSegmentMs, durationMs);
+      (trimEndMs - trimStartMs).clamp(TimelineBounds.minSegmentMs, durationMs).toInt();
 
   int get timelineEndMs => startOffsetMs + effectiveDurationMs;
 
@@ -311,11 +311,11 @@ class TextOverlayItem {
     this.colorValue = 0xFFFFFFFF,
     this.alignment = TextVerticalAlignment.bottom,
     this.showBackdrop = true,
-  })  : startMs = math.max(0, startMs),
+  })  : startMs = math.max(0, startMs).toInt(),
         endMs = math.max(
           math.max(0, startMs) + TimelineBounds.minSegmentMs,
           endMs,
-        ),
+        ).toInt(),
         fontSize = fontSize.isFinite ? fontSize.clamp(16.0, 120.0).toDouble() : 44.0;
 
   int get durationMs => endMs - startMs;
@@ -427,10 +427,10 @@ class WeCutProject {
     switch (audioSyncMode) {
       case AudioSyncMode.cutAtShortest:
         if (audioTrack!.startOffsetMs >= vDur) return vDur;
-        return math.min(vDur, aSpan);
+        return math.min(vDur, aSpan).toInt();
       case AudioSyncMode.extendLastFrame:
       case AudioSyncMode.loopVideoToAudio:
-        return math.max(vDur, aSpan);
+        return math.max(vDur, aSpan).toInt();
     }
   }
 
