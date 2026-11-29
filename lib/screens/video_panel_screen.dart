@@ -48,8 +48,8 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     'facebook': {'label': 'Facebook أفقي', 'width': 1280, 'height': 720},
   };
 
-  static const Color accentColor = Color(0xFF2E7D32);
-  static const Color darkGreen = Color(0xFF1B5E20);
+  static const Color accentColor = Color(0xFF075B50);
+  static const Color darkGreen = Color(0xFF063F39);
 
   @override
   void dispose() {
@@ -327,10 +327,11 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     required Widget child,
   }) {
     return Card(
-      elevation: 2,
+      elevation: 0,
       margin: const EdgeInsets.only(bottom: 14),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: Color(0xFFE5E9E1)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -589,7 +590,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
                   icon: const Icon(Icons.cut_rounded),
                   label: const Text('تنفيذ القص'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: accentColor,
+                    backgroundColor: const Color(0xFF075B50),
                     foregroundColor: Colors.white,
                   ),
                 ),
