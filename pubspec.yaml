@@ -1,0 +1,28 @@
+name: we_cut
+description: تطبيق التصميم والمونتاج الإسلامي
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+  video_player: ^2.9.5
+  chewie: ^1.8.5
+  just_audio: ^0.9.42
+  file_picker: ^8.3.7
+  image_picker: ^1.1.2
+  ffmpeg_kit_flutter_new: ^4.7.1
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  provider: ^6.1.2
+  permission_handler: ^11.3.1
+  google_fonts: ^6.2.1
+  shared_preferences: ^2.2.3
+  share_plus: ^10.1.4
+
+flutter:
+  uses-material-design: true
