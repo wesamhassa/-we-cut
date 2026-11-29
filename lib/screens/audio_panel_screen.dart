@@ -23,6 +23,9 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
   final AudioRecorder _recorder = AudioRecorder();
   final Stopwatch _recordingClock = Stopwatch();
   Timer? _recordingTicker;
+  StreamSubscription<Amplitude>? _amplitudeSub;
+  final List<double> _waveformSamples = [];
+  double _inputLevel = 0;
   bool _isRecording = false;
   bool _isRecordingPaused = false;
   Duration _recordingDuration = Duration.zero;
@@ -86,6 +89,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     _positionSub?.cancel();
     _stateSub?.cancel();
     _recordingTicker?.cancel();
+    _amplitudeSub?.cancel();
     _recorder.dispose();
     _player.dispose();
     super.dispose();
@@ -397,6 +401,9 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       _recordingClock
         ..reset()
         ..start();
+      _waveformSamples.clear();
+      _inputLevel = 0;
+      await _listenToInputAmplitude();
       _recordingTicker?.cancel();
       _recordingTicker = Timer.periodic(const Duration(milliseconds: 200), (_) {
         if (!mounted || !_isRecording || _isRecordingPaused) return;
@@ -416,10 +423,30 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     }
   }
 
+  Future<void> _listenToInputAmplitude() async {
+    await _amplitudeSub?.cancel();
+    _amplitudeSub = _recorder
+        .onAmplitudeChanged(const Duration(milliseconds: 100))
+        .listen((amplitude) {
+      if (!mounted || !_isRecording || _isRecordingPaused) return;
+      final level = ((amplitude.current + 60) / 60).clamp(0.0, 1.0);
+      setState(() {
+        _inputLevel = level;
+        _waveformSamples.add(level);
+        if (_waveformSamples.length > 240) {
+          _waveformSamples.removeRange(0, _waveformSamples.length - 240);
+        }
+      });
+    }, onError: (_) {
+      if (mounted) setState(() => _inputLevel = 0);
+    });
+  }
+
   Future<void> _pauseVoiceRecording() async {
     if (!_isRecording || _isRecordingPaused) return;
     try {
       await _recorder.pause();
+      await _amplitudeSub?.cancel();
       _recordingClock.stop();
       if (!mounted) return;
       setState(() => _isRecordingPaused = true);
@@ -432,6 +459,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     if (!_isRecording || !_isRecordingPaused) return;
     try {
       await _recorder.resume();
+      await _listenToInputAmplitude();
       _recordingClock.start();
       if (!mounted) return;
       setState(() => _isRecordingPaused = false);
@@ -444,6 +472,8 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     if (!_isRecording) return;
     try {
       final path = await _recorder.stop();
+      await _amplitudeSub?.cancel();
+      _inputLevel = 0;
       _recordingClock.stop();
       _recordingTicker?.cancel();
 
@@ -485,6 +515,36 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         _statusMessage = 'تعذر إنهاء التسجيل أو حفظه:\n$e';
       });
     }
+  }
+
+  Widget _buildWaveformPreview() {
+    if (_waveformSamples.isEmpty) {
+      return Container(
+        height: 58,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: const Color(0xFFEAF4FA),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Text('ستظهر الموجة الصوتية أثناء التسجيل',
+            style: TextStyle(fontSize: 11, color: Colors.grey)),
+      );
+    }
+    return Container(
+      height: 68,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEAF4FA),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: CustomPaint(
+        size: const Size(double.infinity, 56),
+        painter: _AudioWaveformPainter(
+          samples: List<double>.unmodifiable(_waveformSamples),
+          color: accentColor,
+        ),
+      ),
+    );
   }
 
   Widget _buildRecordingPanel() {
@@ -529,6 +589,32 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          _buildWaveformPreview(),
+          if (_isRecording) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Text('مستوى الإدخال', style: TextStyle(fontSize: 12)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: _inputLevel,
+                      minHeight: 9,
+                      backgroundColor: Colors.black12,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        _inputLevel > 0.82 ? Colors.orange : accentColor,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text('${(_inputLevel * 100).round()}%', style: const TextStyle(fontSize: 11)),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           if (!_isRecording)
             ElevatedButton.icon(
@@ -1074,4 +1160,32 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       ),
     );
   }
+}
+
+class _AudioWaveformPainter extends CustomPainter {
+  const _AudioWaveformPainter({required this.samples, required this.color});
+
+  final List<double> samples;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (samples.isEmpty || size.width <= 0 || size.height <= 0) return;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    final centerY = size.height / 2;
+    final step = size.width / samples.length;
+    for (var i = 0; i < samples.length; i++) {
+      final amplitude = (samples[i].clamp(0.04, 1.0) * size.height * 0.46);
+      final x = (i + 0.5) * step;
+      canvas.drawLine(Offset(x, centerY - amplitude),
+          Offset(x, centerY + amplitude), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AudioWaveformPainter oldDelegate) =>
+      oldDelegate.samples != samples || oldDelegate.color != color;
 }
