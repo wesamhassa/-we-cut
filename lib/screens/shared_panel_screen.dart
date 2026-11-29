@@ -36,7 +36,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
   String _statusMessage = '';
   bool _isError = false;
 
-  static const Color accentColor = Color(0xFF00695C);
+  static const Color accentColor = Color(0xFF075B50);
 
   @override
   void dispose() {
@@ -265,10 +265,11 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     required Widget child,
   }) {
     return Card(
-      elevation: 2,
+      elevation: 0,
       margin: const EdgeInsets.only(bottom: 14),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: Color(0xFFE5E9E1)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -549,11 +550,11 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: _isError ? Colors.red.shade50 : Colors.teal.shade50,
+                    color: _isError ? Colors.red.shade50 : const Color(0xFFEAF2EC),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color:
-                          _isError ? Colors.red.shade300 : Colors.teal.shade300,
+                          _isError ? Colors.red.shade300 : const Color(0xFFC6A15B),
                     ),
                   ),
                   child: Text(
@@ -561,7 +562,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                     textDirection: TextDirection.rtl,
                     style: TextStyle(
                       color:
-                          _isError ? Colors.red.shade900 : Colors.teal.shade900,
+                          _isError ? Colors.red.shade900 : const Color(0xFF063F39),
                       fontSize: 12,
                     ),
                   ),
