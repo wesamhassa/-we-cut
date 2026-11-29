@@ -10,15 +10,34 @@
 - `lib/services/project_storage_service.dart`: حفظ المشروعات وملفاتها.
 - `lib/screens/`: الشاشة الرئيسية ولوحات الفيديو والصوت والدمج.
 
-## متطلبات التشغيل
-- Flutter SDK
-- Android minSdk: 24 (بحسب إعداد FFmpeg المستخدم)
+## متطلبات البناء
+- Flutter 3.41 أو أحدث.
+- Dart 3.11 أو أحدث.
+- Android minSdk: 24.
+- يتطلب بناء Android وجود Android SDK وJava 17 ضمن بيئة Flutter.
 
-## التشغيل
+## إعداد منصة Android لأول مرة
+المستودع يحتوي حاليًا على كود Flutter، ويُنشأ هيكل Android بالأمر التالي من جذر المشروع:
+
+```bash
+flutter create --platforms=android --project-name we_cut --org com.wecut .
+```
+
+ثم اضبط `minSdk` في `android/app/build.gradle.kts` إلى 24، وبعدها:
+
 ```bash
 flutter pub get
-flutter run
+flutter analyze
+flutter build apk --release
 ```
+
+ملف APK الناتج:
+`build/app/outputs/flutter-apk/app-release.apk`
+
+يوجد سير عمل GitHub Actions ينشئ ملفات Android، ويحل الاعتماديات، ويجري التحليل والبناء، ثم يرفع APK كـ Artifact عند كل دفع إلى فرع `main`.
+
+## ترخيص FFmpeg
+الحزمة الحالية `ffmpeg_kit_flutter_new` هي نسخة Full GPL وتتضمن مكونات GPL مثل x264. يجب مراجعة شروط GPL ومتطلبات توزيع التطبيق قبل نشره تجاريًا أو مغلق المصدر.
 
 ## ملاحظة
 هذا المستودع مخصص لمشروع WE CUT المستقل، ولا يرتبط بمستودع OpenCut الأصلي.
