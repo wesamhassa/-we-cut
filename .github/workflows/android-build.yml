@@ -23,6 +23,11 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --platforms=android --project-name we_cut --org com.wecut .
 
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
       - name: Set Android minimum SDK
         run: |
           python3 - <<'PY'
