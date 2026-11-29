@@ -216,7 +216,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     if (maxMs < 500) return;
 
     final newStart =
-        (_trimRange.start + deltaMs).clamp(0.0, _trimRange.end - 300);
+        (_trimRange.start + deltaMs).clamp(0.0, _trimRange.end - 300).toDouble();
 
     setState(() {
       _trimRange = RangeValues(newStart, _trimRange.end);
@@ -228,7 +228,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     if (maxMs < 500) return;
 
     final newEnd =
-        (_trimRange.end + deltaMs).clamp(_trimRange.start + 300, maxMs);
+        (_trimRange.end + deltaMs).clamp(_trimRange.start + 300, maxMs).toDouble();
 
     setState(() {
       _trimRange = RangeValues(_trimRange.start, newEnd);
@@ -429,7 +429,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         : 1000.0;
 
     final currentMs =
-        _currentPosition.inMilliseconds.toDouble().clamp(0.0, maxMs);
+        _currentPosition.inMilliseconds.toDouble().clamp(0.0, maxMs).toDouble();
 
     return _sectionCard(
       title: 'مشغل الصوت والمعاينة',
