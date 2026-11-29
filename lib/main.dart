@@ -21,7 +21,7 @@ class WeCutApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const primarySeedColor = Color(0xFF1B5E20);
+    const primarySeedColor = Color(0xFF075B50);
 
     return MaterialApp(
       title: 'WE CUT',
@@ -35,14 +35,39 @@ class WeCutApp extends StatelessWidget {
         textTheme: GoogleFonts.cairoTextTheme(
           Theme.of(context).textTheme,
         ),
+        scaffoldBackgroundColor: const Color(0xFFF7F7F1),
         appBarTheme: const AppBarTheme(
           centerTitle: true,
           elevation: 0,
+          backgroundColor: Color(0xFF075B50),
+          foregroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+        ),
+        dividerColor: const Color(0xFFE5E8DF),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: const Color(0xFFFBFCF8),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFDDE3D8)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFDDE3D8)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFF075B50), width: 1.5),
+          ),
         ),
         cardTheme: CardThemeData(
-          elevation: 2,
+          elevation: 0,
+          color: const Color(0xFFFFFFFF),
+          margin: const EdgeInsets.only(bottom: 16),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: Color(0xFFE6E9E1)),
           ),
         ),
       ),
