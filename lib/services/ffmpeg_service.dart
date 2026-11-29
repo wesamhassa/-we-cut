@@ -170,6 +170,48 @@ class FFmpegService {
     return _execute(cmd, out);
   }
 
+
+  /// Applies a five-band parametric EQ and optional room echo/reverb.
+  /// The source file is never overwritten; output is written to WE_CUT/audio.
+  static Future<File> applyAudioEffects({
+    required String input,
+    double low = 0,
+    double lowMid = 0,
+    double mid = 0,
+    double highMid = 0,
+    double high = 0,
+    double reverbMix = 0,
+    double reverbRoom = 0.5,
+  }) async {
+    await _validateInputFile(input);
+    if (!await _hasAudioStream(input)) {
+      throw Exception('الملف لا يحتوي على مسار صوتي.');
+    }
+    final gains = [low, lowMid, mid, highMid, high, reverbMix, reverbRoom];
+    if (gains.any((value) => !value.isFinite)) {
+      throw Exception('إعدادات المؤثرات تحتوي على قيمة غير صالحة.');
+    }
+
+    final bands = [
+      'equalizer=f=100:t=q:w=1:g=${low.clamp(-12.0, 12.0).toStringAsFixed(1)}',
+      'equalizer=f=350:t=q:w=1:g=${lowMid.clamp(-12.0, 12.0).toStringAsFixed(1)}',
+      'equalizer=f=1000:t=q:w=1:g=${mid.clamp(-12.0, 12.0).toStringAsFixed(1)}',
+      'equalizer=f=4000:t=q:w=1:g=${highMid.clamp(-12.0, 12.0).toStringAsFixed(1)}',
+      'equalizer=f=10000:t=q:w=1:g=${high.clamp(-12.0, 12.0).toStringAsFixed(1)}',
+    ];
+    final mix = reverbMix.clamp(0.0, 0.8);
+    if (mix > 0.001) {
+      final delay = (70 + reverbRoom.clamp(0.0, 1.0) * 130).round();
+      final decay = (0.15 + mix * 0.65).clamp(0.15, 0.8);
+      bands.add('aecho=0.85:0.85:$delay:${decay.toStringAsFixed(2)}');
+    }
+
+    final out = await _buildOutputPath('audio_studio', 'wav', folder: 'audio');
+    final cmd = '-y -i "$input" -vn -af "${bands.join(',')}" '
+        '-c:a pcm_s16le -ar 48000 "$out"';
+    return _execute(cmd, out);
+  }
+
   static Future<File> convertFormat({
     required String input,
     required String targetExt,
