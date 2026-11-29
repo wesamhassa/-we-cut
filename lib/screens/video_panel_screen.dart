@@ -224,7 +224,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     if (maxMs < 500) return;
 
     final newStart =
-        (_trimRange.start + deltaMs).clamp(0.0, _trimRange.end - 300);
+        (_trimRange.start + deltaMs).clamp(0.0, _trimRange.end - 300).toDouble();
     setState(() {
       _trimRange = RangeValues(newStart, _trimRange.end);
     });
@@ -235,7 +235,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     if (maxMs < 500) return;
 
     final newEnd =
-        (_trimRange.end + deltaMs).clamp(_trimRange.start + 300, maxMs);
+        (_trimRange.end + deltaMs).clamp(_trimRange.start + 300, maxMs).toDouble();
     setState(() {
       _trimRange = RangeValues(_trimRange.start, newEnd);
     });
@@ -428,7 +428,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         ? _totalDuration.inMilliseconds.toDouble()
         : 1000.0;
     final currentMs =
-        _currentPosition.inMilliseconds.toDouble().clamp(0.0, maxMs);
+        _currentPosition.inMilliseconds.toDouble().clamp(0.0, maxMs).toDouble();
 
     return _sectionCard(
       title: 'مشغل الفيديو والمعاينة',
@@ -531,8 +531,8 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
           ),
           RangeSlider(
             values: RangeValues(
-              _trimRange.start.clamp(0.0, maxMs),
-              _trimRange.end.clamp(0.0, maxMs),
+              _trimRange.start.clamp(0.0, maxMs).toDouble(),
+              _trimRange.end.clamp(0.0, maxMs).toDouble(),
             ),
             min: 0,
             max: maxMs,
