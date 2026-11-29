@@ -984,10 +984,11 @@ class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
   void initState() {
     super.initState();
     _controller = VideoPlayerController.file(widget.videoFile);
+    _controller.addListener(_onTick);
     _initialize();
   }
 
-  Future<void> _initialize() async {
+  void _onTick() {\n    if (mounted) setState(() {});\n  }\n\n  Future<void> _initialize() async {
     try {
       await _controller.initialize();
       if (!mounted) return;
