@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/ffmpeg_service.dart';
+import '../services/media_import_service.dart';
 
 class VideoPanelScreen extends StatefulWidget {
   const VideoPanelScreen({super.key});
@@ -103,34 +103,12 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       if (result == null || result.files.isEmpty) return;
 
       final picked = result.files.single;
-      final workspace = await _getWorkspace('video');
-
-      final extension = p.extension(picked.name).toLowerCase();
-      final safeExtension = extension.isEmpty ? '.mp4' : extension;
-      final fileName =
-          'video_${DateTime.now().microsecondsSinceEpoch}$safeExtension';
-      final destination = File(p.join(workspace.path, fileName));
-
-      final Uint8List? bytes = picked.bytes;
-
-      if (picked.path != null) {
-        final source = File(picked.path!);
-        if (await source.exists()) {
-          await source.copy(destination.path);
-        } else if (bytes != null) {
-          await destination.writeAsBytes(bytes, flush: true);
-        } else {
-          throw Exception('تعذر الوصول إلى ملف الفيديو المحدد.');
-        }
-      } else if (bytes != null) {
-        await destination.writeAsBytes(bytes, flush: true);
-      } else {
-        throw Exception('لم يوفر النظام مسار الملف أو بياناته.');
-      }
-
-      if (!await destination.exists() || await destination.length() == 0) {
-        throw Exception('ملف الفيديو المستورد فارغ أو غير صالح.');
-      }
+      final destination = await MediaImportService.importPickedFile(
+        pickedFile: picked,
+        subFolder: 'video',
+        prefix: 'video',
+        fallbackExtension: '.mp4',
+      );
 
       await _loadVideoIntoPlayer(destination);
 
