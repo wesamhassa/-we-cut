@@ -1,0 +1,751 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../services/ffmpeg_service.dart';
+
+class AudioPanelScreen extends StatefulWidget {
+  const AudioPanelScreen({super.key});
+
+  @override
+  State<AudioPanelScreen> createState() => _AudioPanelScreenState();
+}
+
+class _AudioPanelScreenState extends State<AudioPanelScreen> {
+  final AudioPlayer _player = AudioPlayer();
+
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<PlayerState>? _stateSub;
+
+  File? _importedAudioFile;
+  File? _processedAudioFile;
+
+  String _originalFileName = '';
+  String _statusMessage = '';
+
+  bool _isImporting = false;
+  bool _isProcessing = false;
+  bool _isPlaying = false;
+  bool _isError = false;
+
+  Duration _totalDuration = Duration.zero;
+  Duration _currentPosition = Duration.zero;
+
+  RangeValues _trimRange = const RangeValues(0, 1000);
+
+  String _targetFormat = 'mp3';
+
+  static const Color accentColor = Color(0xFF6A1B9A);
+
+  @override
+  void initState() {
+    super.initState();
+
+    _positionSub = _player.positionStream.listen((position) {
+      if (!mounted) return;
+      setState(() {
+        _currentPosition = position;
+      });
+    });
+
+    _stateSub = _player.playerStateStream.listen((state) {
+      if (!mounted) return;
+      final playing = state.playing &&
+          state.processingState != ProcessingState.completed;
+
+      setState(() {
+        _isPlaying = playing;
+      });
+
+      if (state.processingState == ProcessingState.completed) {
+        _player.seek(Duration.zero);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _positionSub?.cancel();
+    _stateSub?.cancel();
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<Directory> _getWorkspace(String folder) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final directory = Directory(
+      p.join(docs.path, 'WE_CUT', folder),
+    );
+
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+
+    return directory;
+  }
+
+  Future<void> _importMp3Audio({
+    bool allowAnyFallback = false,
+  }) async {
+    if (_isImporting || _isProcessing) return;
+
+    setState(() {
+      _isImporting = true;
+      _statusMessage = '';
+      _isError = false;
+    });
+
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: allowAnyFallback ? FileType.any : FileType.custom,
+        allowedExtensions: allowAnyFallback
+            ? null
+            : ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'],
+        allowMultiple: false,
+        withData: true,
+      );
+
+      if (result == null || result.files.isEmpty) return;
+
+      final picked = result.files.single;
+      final workspace = await _getWorkspace('audio');
+      final extension = p.extension(picked.name).toLowerCase();
+      final safeExtension = extension.isEmpty ? '.mp3' : extension;
+      final fileName =
+          'audio_${DateTime.now().microsecondsSinceEpoch}$safeExtension';
+      final destination = File(p.join(workspace.path, fileName));
+
+      Uint8List? bytes = picked.bytes;
+
+      if (picked.path != null) {
+        final source = File(picked.path!);
+        if (await source.exists()) {
+          await source.copy(destination.path);
+        } else if (bytes != null) {
+          await destination.writeAsBytes(bytes, flush: true);
+        } else {
+          throw Exception('تعذر قراءة الملف المحدد.');
+        }
+      } else if (bytes != null) {
+        await destination.writeAsBytes(bytes, flush: true);
+      } else {
+        throw Exception('لم يوفر النظام مسار الملف أو بياناته.');
+      }
+
+      if (!await destination.exists() || await destination.length() == 0) {
+        throw Exception('الملف المستورد فارغ أو غير صالح.');
+      }
+
+      await _player.stop();
+
+      final loadedDuration = await _player.setFilePath(destination.path);
+      final duration = loadedDuration ?? _player.duration ?? Duration.zero;
+      final totalMs = duration.inMilliseconds > 0
+          ? duration.inMilliseconds.toDouble()
+          : 1000.0;
+
+      if (!mounted) return;
+
+      setState(() {
+        _importedAudioFile = destination;
+        _processedAudioFile = null;
+        _originalFileName = picked.name;
+        _totalDuration = duration;
+        _currentPosition = Duration.zero;
+        _trimRange = RangeValues(0, totalMs);
+        _statusMessage = 'تم استيراد الملف وتجهيزه للتحرير بنجاح.';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'تعذر استيراد الملف الصوتي:\n$e';
+        _isError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isImporting = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _togglePlayPause() async {
+    if (_importedAudioFile == null || _isProcessing) return;
+
+    try {
+      if (_player.playing) {
+        await _player.pause();
+      } else {
+        if (_player.processingState == ProcessingState.completed) {
+          await _player.seek(Duration.zero);
+        }
+        await _player.play();
+      }
+    } catch (e) {
+      _showError('تعذر تشغيل الملف: $e');
+    }
+  }
+
+  Future<void> _seekTo(double milliseconds) async {
+    if (_importedAudioFile == null) return;
+    await _player.seek(Duration(milliseconds: milliseconds.toInt()));
+  }
+
+  Future<void> _previewTrimmedSection() async {
+    if (_importedAudioFile == null || _isProcessing) return;
+
+    try {
+      await _player.pause();
+      await _player.seek(Duration(milliseconds: _trimRange.start.toInt()));
+      await _player.play();
+    } catch (e) {
+      _showError('تعذرت معاينة الجزء المحدد: $e');
+    }
+  }
+
+  void _adjustTrimStart(int deltaMs) {
+    final maxMs = _totalDuration.inMilliseconds.toDouble();
+    if (maxMs < 500) return;
+
+    final newStart =
+        (_trimRange.start + deltaMs).clamp(0.0, _trimRange.end - 300);
+
+    setState(() {
+      _trimRange = RangeValues(newStart, _trimRange.end);
+    });
+  }
+
+  void _adjustTrimEnd(int deltaMs) {
+    final maxMs = _totalDuration.inMilliseconds.toDouble();
+    if (maxMs < 500) return;
+
+    final newEnd =
+        (_trimRange.end + deltaMs).clamp(_trimRange.start + 300, maxMs);
+
+    setState(() {
+      _trimRange = RangeValues(_trimRange.start, newEnd);
+    });
+  }
+
+  Future<File> _saveExport(File source) async {
+    final directory = await _getWorkspace('exports');
+    final destination = File(p.join(directory.path, p.basename(source.path)));
+
+    if (p.equals(source.path, destination.path)) {
+      return source;
+    }
+
+    await source.copy(destination.path);
+
+    if (!await destination.exists()) {
+      throw Exception('تعذر حفظ النسخة النهائية.');
+    }
+
+    return destination;
+  }
+
+  Future<void> _runAudioOperation(
+    Future<File> Function() operation,
+    String actionLabel,
+  ) async {
+    final input = _importedAudioFile;
+    if (input == null || _isProcessing) return;
+
+    setState(() {
+      _isProcessing = true;
+      _statusMessage = 'جاري $actionLabel...';
+      _isError = false;
+    });
+
+    try {
+      await _player.pause();
+
+      final result = await operation();
+      if (!await result.exists() || await result.length() == 0) {
+        throw Exception('لم ينتج FFmpeg ملفاً صالحاً.');
+      }
+
+      final savedFile = await _saveExport(result);
+
+      await _player.stop();
+      final loadedDuration = await _player.setFilePath(savedFile.path);
+      final duration = loadedDuration ?? _player.duration ?? Duration.zero;
+      final totalMs = duration.inMilliseconds > 0
+          ? duration.inMilliseconds.toDouble()
+          : 1000.0;
+
+      if (!mounted) return;
+
+      setState(() {
+        _processedAudioFile = savedFile;
+        _importedAudioFile = savedFile;
+        _originalFileName = p.basename(savedFile.path);
+        _totalDuration = duration;
+        _currentPosition = Duration.zero;
+        _trimRange = RangeValues(0, totalMs);
+        _statusMessage =
+            'تم $actionLabel بنجاح.\nمكان الحفظ:\n${savedFile.path}';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'حدث خطأ أثناء $actionLabel:\n$e';
+        _isError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+    }
+  }
+
+  String _formatDuration(Duration duration) {
+    final hours = duration.inHours;
+    final minutes = duration.inMinutes.remainder(60);
+    final seconds = duration.inSeconds.remainder(60);
+    final tenths = duration.inMilliseconds.remainder(1000) ~/ 100;
+
+    final time = [
+      if (hours > 0) hours.toString().padLeft(2, '0'),
+      minutes.toString().padLeft(2, '0'),
+      seconds.toString().padLeft(2, '0'),
+    ].join(':');
+
+    return '$time.$tenths';
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red.shade800,
+      ),
+    );
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required IconData icon,
+    required Widget child,
+  }) {
+    return Card(
+      elevation: 2,
+      margin: const EdgeInsets.only(bottom: 14),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: accentColor),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImportPanel() {
+    return _sectionCard(
+      title: 'استيراد الملفات الصوتية',
+      icon: Icons.library_music_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ElevatedButton.icon(
+            onPressed: (_isImporting || _isProcessing)
+                ? null
+                : () => _importMp3Audio(),
+            icon: _isImporting
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.audio_file_rounded),
+            label: const Text('استيراد MP3 والصوتيات'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+          TextButton.icon(
+            onPressed: (_isImporting || _isProcessing)
+                ? null
+                : () => _importMp3Audio(allowAnyFallback: true),
+            icon: const Icon(Icons.folder_open_rounded),
+            label: const Text('فتح جميع أنواع الملفات'),
+          ),
+          const Text(
+            'الصيغ المدعومة: MP3، M4A، AAC، WAV، OGG، OPUS، FLAC',
+            style: TextStyle(fontSize: 11, color: Colors.grey),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlayerPanel() {
+    if (_importedAudioFile == null) {
+      return const SizedBox.shrink();
+    }
+
+    final maxMs = _totalDuration.inMilliseconds > 0
+        ? _totalDuration.inMilliseconds.toDouble()
+        : 1000.0;
+
+    final currentMs =
+        _currentPosition.inMilliseconds.toDouble().clamp(0.0, maxMs);
+
+    return _sectionCard(
+      title: 'مشغل الصوت والمعاينة',
+      icon: Icons.graphic_eq_rounded,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 26,
+                backgroundColor: accentColor,
+                child: IconButton(
+                  onPressed: _togglePlayPause,
+                  icon: Icon(
+                    _isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: 30,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _originalFileName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      'المدة: ${_formatDuration(_totalDuration)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            value: currentMs,
+            min: 0,
+            max: maxMs,
+            activeColor: accentColor,
+            onChanged: _seekTo,
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(_formatDuration(_currentPosition)),
+              Text(_formatDuration(_totalDuration)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrimPanel() {
+    if (_importedAudioFile == null) {
+      return const SizedBox.shrink();
+    }
+
+    final maxMs = _totalDuration.inMilliseconds > 0
+        ? _totalDuration.inMilliseconds.toDouble()
+        : 1000.0;
+
+    return _sectionCard(
+      title: 'قص وتحديد أجزاء التلاوة',
+      icon: Icons.content_cut_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'البداية: ${_formatDuration(Duration(milliseconds: _trimRange.start.toInt()))}',
+                style: const TextStyle(fontSize: 12),
+              ),
+              Text(
+                'النهاية: ${_formatDuration(Duration(milliseconds: _trimRange.end.toInt()))}',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+          RangeSlider(
+            values: _trimRange,
+            min: 0,
+            max: maxMs,
+            activeColor: accentColor,
+            onChanged: _isProcessing
+                ? null
+                : (values) {
+                    if (values.end - values.start >= 300) {
+                      setState(() {
+                        _trimRange = values;
+                      });
+                    }
+                  },
+          ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              OutlinedButton(
+                onPressed: () => _adjustTrimStart(-500),
+                child: const Text('البداية -0.5ث'),
+              ),
+              OutlinedButton(
+                onPressed: () => _adjustTrimStart(500),
+                child: const Text('البداية +0.5ث'),
+              ),
+              OutlinedButton(
+                onPressed: () => _adjustTrimEnd(-500),
+                child: const Text('النهاية -0.5ث'),
+              ),
+              OutlinedButton(
+                onPressed: () => _adjustTrimEnd(500),
+                child: const Text('النهاية +0.5ث'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _isProcessing ? null : _previewTrimmedSection,
+                  icon: const Icon(Icons.hearing_rounded),
+                  label: const Text('معاينة'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _isProcessing
+                      ? null
+                      : () {
+                          _runAudioOperation(
+                            () => FFmpegService.trimAudio(
+                              input: _importedAudioFile!.path,
+                              start: Duration(
+                                milliseconds: _trimRange.start.toInt(),
+                              ),
+                              end: Duration(
+                                milliseconds: _trimRange.end.toInt(),
+                              ),
+                              ext: 'mp3',
+                            ),
+                            'قص الملف الصوتي',
+                          );
+                        },
+                  icon: const Icon(Icons.cut_rounded),
+                  label: const Text('تنفيذ القص'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: accentColor,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConvertPanel() {
+    if (_importedAudioFile == null) {
+      return const SizedBox.shrink();
+    }
+
+    return _sectionCard(
+      title: 'تحويل الصيغ الصوتية',
+      icon: Icons.transform_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButtonFormField<String>(
+            value: _targetFormat,
+            decoration: const InputDecoration(
+              labelText: 'صيغة التصدير',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 'mp3', child: Text('MP3')),
+              DropdownMenuItem(value: 'm4a', child: Text('M4A - AAC')),
+              DropdownMenuItem(value: 'wav', child: Text('WAV')),
+              DropdownMenuItem(value: 'aac', child: Text('AAC')),
+            ],
+            onChanged: _isProcessing
+                ? null
+                : (value) {
+                    if (value != null) {
+                      setState(() {
+                        _targetFormat = value;
+                      });
+                    }
+                  },
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            onPressed: _isProcessing
+                ? null
+                : () {
+                    _runAudioOperation(
+                      () => FFmpegService.convertFormat(
+                        input: _importedAudioFile!.path,
+                        targetExt: _targetFormat,
+                      ),
+                      'تحويل صيغة الصوت',
+                    );
+                  },
+            icon: const Icon(Icons.swap_horiz_rounded),
+            label: const Text('تنفيذ التحويل'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.all(14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusPanel() {
+    if (_statusMessage.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _isError ? Colors.red.shade50 : Colors.purple.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _isError ? Colors.red.shade300 : Colors.purple.shade200,
+        ),
+      ),
+      child: Text(
+        _statusMessage,
+        textDirection: TextDirection.rtl,
+        style: TextStyle(
+          color: _isError ? Colors.red.shade900 : Colors.purple.shade900,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('لوحة الصوت وملفات MP3'),
+        backgroundColor: accentColor,
+        foregroundColor: Colors.white,
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildImportPanel(),
+              _buildPlayerPanel(),
+              _buildTrimPanel(),
+              _buildConvertPanel(),
+              if (_isProcessing) ...[
+                const SizedBox(height: 12),
+                const LinearProgressIndicator(color: accentColor),
+                const SizedBox(height: 8),
+                const Text(
+                  'جاري تنفيذ العملية الصوتية...',
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              _buildStatusPanel(),
+              if (_processedAudioFile != null) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(
+                      Icons.check_circle,
+                      color: Colors.green,
+                    ),
+                    title: const Text('الملف المعالج جاهز'),
+                    subtitle: Text(p.basename(_processedAudioFile!.path)),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              const Center(
+                child: Text(
+                  'WE CUT | Islamic Audio Studio',
+                  style: TextStyle(
+                    color: Colors.grey,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
