@@ -6,10 +6,10 @@ import 'shared_panel_screen.dart';
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
-  static const Color _emerald = Color(0xFF075B50);
-  static const Color _deepEmerald = Color(0xFF063F39);
+  static const Color _emerald = Color(0xFF4A91C2);
+  static const Color _deepEmerald = Color(0xFF285E83);
   static const Color _gold = Color(0xFFC6A15B);
-  static const Color _ivory = Color(0xFFF7F7F1);
+  static const Color _ivory = Color(0xFFF5F9FC);
 
   @override
   Widget build(BuildContext context) {
@@ -115,7 +115,7 @@ class HomeScreen extends StatelessWidget {
                         children: [
                           Text('WE CUT', style: TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.w900, letterSpacing: 2.2)),
                           SizedBox(height: 2),
-                          Text('ISLAMIC VIDEO STUDIO', style: TextStyle(color: Color(0xFFC8D8D3), fontSize: 9, letterSpacing: 1.7, fontWeight: FontWeight.w600)),
+                          Text('ISLAMIC VIDEO STUDIO', style: TextStyle(color: Color(0xFFD5E8F4), fontSize: 9, letterSpacing: 1.7, fontWeight: FontWeight.w600)),
                         ],
                       ),
                     ),
@@ -144,7 +144,7 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 9),
                 const Text(
                   'مساحة موحدة لتحرير الفيديو والصوت وتصميم النصوص والآيات.',
-                  style: TextStyle(color: Color(0xFFD3E3DE), fontSize: 13, height: 1.7),
+                  style: TextStyle(color: Color(0xFFD5E8F4), fontSize: 13, height: 1.7),
                 ),
                 const SizedBox(height: 22),
                 Row(
@@ -179,9 +179,9 @@ class HomeScreen extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFF0F3EB),
+        color: const Color(0xFFEFF6FA),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE1E8DA)),
+        border: Border.all(color: const Color(0xFFDCEAF3)),
       ),
       child: Row(
         children: [
@@ -198,7 +198,7 @@ class HomeScreen extends StatelessWidget {
               children: [
                 Text('هوية هادئة ومحتوى هادف', style: TextStyle(color: _deepEmerald, fontWeight: FontWeight.w800)),
                 SizedBox(height: 3),
-                Text('أدوات بلا موسيقى، مع التركيز على التلاوات والأصوات الطبيعية والخلفيات غير الحية.', style: TextStyle(color: Color(0xFF65756E), fontSize: 11, height: 1.6)),
+                Text('أدوات بلا موسيقى، مع التركيز على التلاوات والأصوات الطبيعية والخلفيات غير الحية.', style: TextStyle(color: Color(0xFF718796), fontSize: 11, height: 1.6)),
               ],
             ),
           ),
@@ -223,7 +223,7 @@ class _PanelCard extends StatelessWidget {
   final List<String> tags;
   final Widget destination;
 
-  static const Color emerald = Color(0xFF075B50);
+  static const Color emerald = Color(0xFF4A91C2);
   static const Color gold = Color(0xFFC6A15B);
 
   @override
@@ -238,7 +238,7 @@ class _PanelCard extends StatelessWidget {
           padding: const EdgeInsets.all(17),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFE5E9E1)),
+            border: Border.all(color: const Color(0xFFDCE8F0)),
             boxShadow: const [
               BoxShadow(color: Color(0x0D173B33), blurRadius: 18, offset: Offset(0, 7)),
             ],
@@ -249,7 +249,7 @@ class _PanelCard extends StatelessWidget {
                 width: 52,
                 height: 52,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [Color(0xFF0B7566), Color(0xFF06483F)]),
+                  gradient: const LinearGradient(colors: [Color(0xFF5AA6D1), Color(0xFF347CA8)]),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Icon(icon, color: Colors.white, size: 25),
@@ -259,16 +259,16 @@ class _PanelCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(color: Color(0xFF19332D), fontSize: 16, fontWeight: FontWeight.w800)),
+                    Text(title, style: const TextStyle(color: Color(0xFF24465D), fontSize: 16, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
-                    Text(subtitle, style: const TextStyle(color: Color(0xFF708078), fontSize: 11, height: 1.5)),
+                    Text(subtitle, style: const TextStyle(color: Color(0xFF718796), fontSize: 11, height: 1.5)),
                     const SizedBox(height: 9),
                     Wrap(
                       spacing: 6,
                       runSpacing: 5,
                       children: tags.map((tag) => Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(color: const Color(0xFFF0F4EF), borderRadius: BorderRadius.circular(20)),
+                        decoration: BoxDecoration(color: const Color(0xFFEDF5FA), borderRadius: BorderRadius.circular(20)),
                         child: Text(tag, style: const TextStyle(color: emerald, fontSize: 9, fontWeight: FontWeight.w600)),
                       )).toList(),
                     ),
