@@ -23,6 +23,21 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --platforms=android --project-name we_cut --org com.wecut .
 
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
       - name: Remove generated placeholder test configuration
         run: |
           rm -f test/widget_test.dart analysis_options.yaml
