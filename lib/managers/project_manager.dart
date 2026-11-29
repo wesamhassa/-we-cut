@@ -303,11 +303,11 @@ class ProjectManager extends ChangeNotifier {
     );
 
     final safeOffset = startOffsetMs != null
-        ? startOffsetMs.clamp(0, TimelineBounds.maxOffsetMs)
+        ? startOffsetMs.clamp(0, TimelineBounds.maxOffsetMs).toInt()
         : currentAudio.startOffsetMs;
 
     final safeVolume = (volume != null && volume.isFinite)
-        ? volume.clamp(0.0, 2.5)
+        ? volume.clamp(0.0, 2.5).toDouble()
         : currentAudio.volume;
 
     final updated = currentAudio.copyWith(
