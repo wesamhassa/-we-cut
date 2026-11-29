@@ -29,7 +29,7 @@ jobs:
           from pathlib import Path
           path = Path("android/app/src/main/AndroidManifest.xml")
           content = path.read_text()
-          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\\n'
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
           if "android.permission.RECORD_AUDIO" not in content:
               marker = "    <application"
               if marker not in content:
