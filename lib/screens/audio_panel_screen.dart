@@ -482,7 +482,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         _isRecording = false;
         _isRecordingPaused = false;
         _isError = true;
-        _statusMessage = 'تعذر إنهاء التسجيل أو حفظه:\\n$e';
+        _statusMessage = 'تعذر إنهاء التسجيل أو حفظه:\n$e';
       });
     }
   }
