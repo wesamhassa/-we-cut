@@ -40,12 +40,12 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
   bool _cropToFill = true;
 
   static const Map<String, Map<String, Object>> _platformPresets = {
-    'reels': {'label': 'Instagram Reels / TikTok / Shorts', 'width': 1080, 'height': 1920},
-    'story': {'label': 'Instagram / Facebook Stories', 'width': 1080, 'height': 1920},
-    'feed': {'label': 'Instagram Feed عمودي', 'width': 1080, 'height': 1350},
-    'square': {'label': 'منشور مربع', 'width': 1080, 'height': 1080},
-    'youtube': {'label': 'YouTube أفقي', 'width': 1920, 'height': 1080},
-    'facebook': {'label': 'Facebook أفقي', 'width': 1280, 'height': 720},
+    'reels': {'label': 'Full HD رأسي — Reels / TikTok / Shorts', 'width': 1080, 'height': 1920},
+    'story': {'label': 'Full HD رأسي — Stories', 'width': 1080, 'height': 1920},
+    'feed': {'label': 'Full HD — منشور عمودي', 'width': 1080, 'height': 1350},
+    'square': {'label': 'Full HD — منشور مربع', 'width': 1080, 'height': 1080},
+    'youtube': {'label': 'Full HD أفقي — YouTube', 'width': 1920, 'height': 1080},
+    'facebook': {'label': 'HD أفقي — Facebook', 'width': 1280, 'height': 720},
   };
 
   static const Color accentColor = Color(0xFF4A91C2);
@@ -169,6 +169,16 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       _isPlaying = false;
       _trimRange = RangeValues(0, totalMs);
     });
+  }
+
+  Future<void> _openFullscreenPreview() async {
+    final file = _importedVideoFile;
+    if (file == null || _isProcessing) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _FullscreenVideoPreview(videoFile: file),
+      ),
+    );
   }
 
   Future<void> _togglePlayPause() async {
@@ -438,7 +448,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    VideoPlayer(ctrl),
+                    FittedBox(\n                      fit: BoxFit.contain,\n                      child: SizedBox(\n                        width: ctrl.value.size.width,\n                        height: ctrl.value.size.height,\n                        child: VideoPlayer(ctrl),\n                      ),\n                    ),
                     GestureDetector(
                       onTap: _togglePlayPause,
                       child: Container(
@@ -460,6 +470,19 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
                 ),
               ),
             ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _openFullscreenPreview,
+              icon: const Icon(Icons.fullscreen_rounded),
+              label: const Text('معاينة ملء الشاشة'),
+            ),
+          ),
+          Text(
+            'دقة المصدر: ${ctrl.value.size.width.round()} × ${ctrl.value.size.height.round()} بكسل',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 10),
           Text(
@@ -939,6 +962,96 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}\n
+class _FullscreenVideoPreview extends StatefulWidget {
+  const _FullscreenVideoPreview({required this.videoFile});
+
+  final File videoFile;
+
+  @override
+  State<_FullscreenVideoPreview> createState() => _FullscreenVideoPreviewState();
+}
+
+class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
+  late final VideoPlayerController _controller;
+  bool _ready = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.file(widget.videoFile);
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    try {
+      await _controller.initialize();
+      if (!mounted) return;
+      setState(() => _ready = true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: const Text('معاينة الفيديو — Full HD'),
+      ),
+      body: Center(
+        child: _error != null
+            ? Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'تعذر تشغيل المعاينة: $_error',
+                  style: const TextStyle(color: Colors.white),
+                  textAlign: TextAlign.center,
+                ),
+              )
+            : !_ready
+                ? const CircularProgressIndicator(color: Colors.white)
+                : AspectRatio(
+                    aspectRatio: _controller.value.aspectRatio > 0
+                        ? _controller.value.aspectRatio
+                        : 16 / 9,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        VideoPlayer(_controller),
+                        IconButton(
+                          onPressed: () {
+                            setState(() {
+                              _controller.value.isPlaying
+                                  ? _controller.pause()
+                                  : _controller.play();
+                            });
+                          },
+                          iconSize: 64,
+                          color: Colors.white,
+                          icon: Icon(
+                            _controller.value.isPlaying
+                                ? Icons.pause_circle_filled
+                                : Icons.play_circle_fill,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
       ),
     );
   }
