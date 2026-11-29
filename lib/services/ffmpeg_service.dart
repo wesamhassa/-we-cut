@@ -206,6 +206,38 @@ class FFmpegService {
     return _execute(cmd, out);
   }
 
+  static Future<File> resizeVideoForPlatform({
+    required String input,
+    required int width,
+    required int height,
+    required bool cropToFill,
+    int crf = 23,
+  }) async {
+    await _validateInputFile(input);
+
+    if (width < 144 || height < 144 || width > 3840 || height > 3840 ||
+        width.isOdd || height.isOdd) {
+      throw Exception('أبعاد التصدير غير صالحة؛ يجب أن تكون زوجية وبين 144 و3840 بكسل.');
+    }
+
+    final out = await _buildOutputPath(
+      'platform_${width}x$height',
+      'mp4',
+      folder: 'exports',
+    );
+    final scaleFilter = cropToFill
+        ? 'scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height'
+        : 'scale=$width:$height:force_original_aspect_ratio=decrease,'
+          'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=black';
+    final safeCrf = crf.clamp(18, 35);
+    final cmd =
+        '-y -i "$input" -vf "$scaleFilter,setsar=1,fps=30,format=yuv420p" '
+        '-map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf $safeCrf '
+        '-c:a aac -b:a 192k -movflags +faststart "$out"';
+
+    return _execute(cmd, out);
+  }
+
   static Future<File> trimVideo({
     required String input,
     required Duration start,
