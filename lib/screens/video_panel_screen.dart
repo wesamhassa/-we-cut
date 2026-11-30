@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import '../services/ffmpeg_service.dart';
 import '../services/media_import_service.dart';
+import '../services/export_destination_service.dart';
 
 class VideoPanelScreen extends StatefulWidget {
   const VideoPanelScreen({super.key});
@@ -250,22 +251,6 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     });
   }
 
-  Future<File> _saveExport(File source) async {
-    final directory = await _getWorkspace('exports');
-    final destination = File(p.join(directory.path, p.basename(source.path)));
-
-    if (p.equals(source.path, destination.path)) {
-      return source;
-    }
-
-    await source.copy(destination.path);
-    if (!await destination.exists() || await destination.length() == 0) {
-      throw Exception('تعذر حفظ الملف الناتج في مجلد التصدير.');
-    }
-
-    return destination;
-  }
-
   Future<void> _runVideoOperation(
     Future<File> Function() operation,
     String actionLabel, {
@@ -281,6 +266,10 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     });
 
     try {
+      if (!await ExportDestinationService.ensureConfigured(context)) {
+        if (mounted) setState(() => _statusMessage = 'أُلغي اختيار وجهة الحفظ.');
+        return;
+      }
       await _controller?.pause();
 
       final result = await operation();
@@ -288,7 +277,12 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         throw Exception('لم ينتج محرك المعالجة ملفاً صالحاً.');
       }
 
-      final savedFile = await _saveExport(result);
+      final savedLocation = await ExportDestinationService.save(context, result);
+      if (savedLocation == null) {
+        if (mounted) setState(() => _statusMessage = 'أُلغي اختيار الملف في منتقي النظام.');
+        return;
+      }
+      final savedFile = result;
 
       if (reloadVideoPlayer) {
         await _loadVideoIntoPlayer(savedFile);
@@ -300,7 +294,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       setState(() {
         _processedOutputFile = savedFile;
         _statusMessage =
-            'تم $actionLabel بنجاح.\nمكان الحفظ:\n${savedFile.path}';
+            'تم $actionLabel بنجاح.\nمكان الحفظ:\n$savedLocation';
         _isError = false;
       });
     } catch (e) {
@@ -928,6 +922,13 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         title: const Text('لوحة الفيديو'),
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'تغيير وجهة الحفظ',
+            onPressed: () => ExportDestinationService.chooseDestination(context),
+            icon: const Icon(Icons.drive_file_move_outline),
+          ),
+        ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -1324,3 +1325,4 @@ class _FullscreenVideoPreviewState extends State<_FullscreenVideoPreview> {
     );
   }
 }
+

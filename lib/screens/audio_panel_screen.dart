@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../services/ffmpeg_service.dart';
 import '../services/media_import_service.dart';
+import '../services/export_destination_service.dart';
 
 class AudioPanelScreen extends StatefulWidget {
   const AudioPanelScreen({super.key});
@@ -232,23 +233,6 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     });
   }
 
-  Future<File> _saveExport(File source) async {
-    final directory = await _getWorkspace('exports');
-    final destination = File(p.join(directory.path, p.basename(source.path)));
-
-    if (p.equals(source.path, destination.path)) {
-      return source;
-    }
-
-    await source.copy(destination.path);
-
-    if (!await destination.exists()) {
-      throw Exception('تعذر حفظ النسخة النهائية.');
-    }
-
-    return destination;
-  }
-
   Future<void> _runAudioOperation(
     Future<File> Function() operation,
     String actionLabel,
@@ -263,6 +247,10 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     });
 
     try {
+      if (!await ExportDestinationService.ensureConfigured(context)) {
+        if (mounted) setState(() => _statusMessage = 'أُلغي اختيار وجهة الحفظ.');
+        return;
+      }
       await _player.pause();
 
       final result = await operation();
@@ -270,7 +258,12 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         throw Exception('لم ينتج FFmpeg ملفاً صالحاً.');
       }
 
-      final savedFile = await _saveExport(result);
+      final savedLocation = await ExportDestinationService.save(context, result);
+      if (savedLocation == null) {
+        if (mounted) setState(() => _statusMessage = 'أُلغي اختيار الملف في منتقي النظام.');
+        return;
+      }
+      final savedFile = result;
 
       await _player.stop();
       final loadedDuration = await _player.setFilePath(savedFile.path);
@@ -289,7 +282,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         _currentPosition = Duration.zero;
         _trimRange = RangeValues(0, totalMs);
         _statusMessage =
-            'تم $actionLabel بنجاح.\nمكان الحفظ:\n${savedFile.path}';
+            'تم $actionLabel بنجاح.\nمكان الحفظ:\n$savedLocation';
         _isError = false;
       });
     } catch (e) {
@@ -1108,6 +1101,13 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         title: const Text('لوحة الصوت وملفات MP3'),
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'تغيير وجهة الحفظ',
+            onPressed: () => ExportDestinationService.chooseDestination(context),
+            icon: const Icon(Icons.drive_file_move_outline),
+          ),
+        ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -1189,3 +1189,4 @@ class _AudioWaveformPainter extends CustomPainter {
   bool shouldRepaint(covariant _AudioWaveformPainter oldDelegate) =>
       oldDelegate.samples != samples || oldDelegate.color != color;
 }
+

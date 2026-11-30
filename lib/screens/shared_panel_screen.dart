@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../services/ffmpeg_service.dart';
 import '../services/media_import_service.dart';
+import '../services/export_destination_service.dart';
 
 class SharedPanelScreen extends StatefulWidget {
   const SharedPanelScreen({super.key});
@@ -209,21 +210,6 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     }
   }
 
-  Future<File> _saveExport(File source) async {
-    final directory = await _getWorkspace('exports');
-    final destination = File(p.join(directory.path, p.basename(source.path)));
-
-    if (p.equals(source.path, destination.path)) {
-      return source;
-    }
-
-    await source.copy(destination.path);
-    if (!await destination.exists() || await destination.length() == 0) {
-      throw Exception('تعذر حفظ الملف النهائي في مجلد التصدير.');
-    }
-    return destination;
-  }
-
   Future<void> _runSharedOperation(
     Future<File> Function() action,
     String title,
@@ -237,13 +223,22 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     });
 
     try {
+      if (!await ExportDestinationService.ensureConfigured(context)) {
+        if (mounted) setState(() => _statusMessage = 'أُلغي اختيار وجهة الحفظ.');
+        return;
+      }
       final resultFile = await action();
-      final savedFile = await _saveExport(resultFile);
+      final savedLocation = await ExportDestinationService.save(context, resultFile);
+      if (savedLocation == null) {
+        if (mounted) setState(() => _statusMessage = 'أُلغي اختيار الملف في منتقي النظام.');
+        return;
+      }
+      final savedFile = resultFile;
 
       if (!mounted) return;
       setState(() {
         _exportedFile = savedFile;
-        _statusMessage = 'تم $title بنجاح.\nمكان الحفظ:\n${savedFile.path}';
+        _statusMessage = 'تم $title بنجاح.\nمكان الحفظ:\n$savedLocation';
         _isError = false;
       });
     } catch (e) {
@@ -306,6 +301,13 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
         title: const Text('لوحة الدمج والتصميم'),
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'تغيير وجهة الحفظ',
+            onPressed: () => ExportDestinationService.chooseDestination(context),
+            icon: const Icon(Icons.drive_file_move_outline),
+          ),
+        ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -588,3 +590,4 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     );
   }
 }
+
