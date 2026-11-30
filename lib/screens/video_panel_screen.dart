@@ -134,8 +134,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _statusMessage = 'تعذر استيراد ملف الفيديو:
-$e';
+        _statusMessage = 'تعذر استيراد ملف الفيديو:\n$e';
         _isError = true;
       });
     } finally {
@@ -301,16 +300,13 @@ $e';
       setState(() {
         _processedOutputFile = savedFile;
         _statusMessage =
-            'تم $actionLabel بنجاح.
-مكان الحفظ:
-${savedFile.path}';
+            'تم $actionLabel بنجاح.\nمكان الحفظ:\n${savedFile.path}';
         _isError = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _statusMessage = 'حدث خطأ أثناء $actionLabel:
-$e';
+        _statusMessage = 'حدث خطأ أثناء $actionLabel:\n$e';
         _isError = true;
       });
     } finally {
