@@ -23,6 +23,76 @@ class AudioPanelScreen extends StatefulWidget {
 
 class _AudioPanelScreenState extends State<AudioPanelScreen> {
   final AudioPlayer _player = AudioPlayer();
+  Timer? _liveTimer;
+  bool _liveEffects = false;
+  bool _liveBusy = false;
+  int _liveRevision = 0;
+  File? _liveFile;
+
+  void _scheduleLiveEffects() {
+    _liveTimer?.cancel();
+    final revision = ++_liveRevision;
+    if (!_liveEffects || _importedAudioFile == null) return;
+    _liveTimer = Timer(const Duration(milliseconds: 350), () => _refreshLiveEffects(revision));
+  }
+
+  Future<void> _refreshLiveEffects(int revision) async {
+    if (!mounted || !_liveEffects || _isProcessing || _liveBusy) return;
+    _liveBusy = true;
+    final source = _importedAudioFile;
+    File? next;
+    try {
+      next = await FFmpegService.applyAudioEffects(
+                  input: _importedAudioFile!.path,
+                  low: _eqGains[0],
+                  lowMid: _eqGains[1],
+                  mid: _eqGains[2],
+                  highMid: _eqGains[3],
+                  high: _eqGains[4],
+                  reverbMix: _reverbMix,
+                  reverbRoom: _reverbRoom,
+                  delayMs: _extraEffects[0].round(),
+                  echoMix: _extraEffects[1],
+                  bass: _extraEffects[2],
+                  noiseReduction: _extraEffects[3],
+                  speed: _extraEffects[4],
+                  pitch: _extraEffects[5],
+                );
+      if (!mounted || !_liveEffects || revision != _liveRevision || source != _importedAudioFile) return;
+      final position = _player.position;
+      final playing = _player.playing;
+      await _player.setFilePath(next.path);
+      final duration = _player.duration ?? Duration.zero;
+      await _player.seek(position > duration ? duration : position);
+      final previous = _liveFile;
+      _liveFile = next;
+      next = null;
+      if (previous != null && await previous.exists()) await previous.delete();
+      if (playing) unawaited(_player.play());
+    } catch (e) {
+      if (mounted) _showError('تعذرت المعاينة التلقائية: $e');
+    } finally {
+      if (next != null && await next.exists()) await next.delete();
+      _liveBusy = false;
+      if (mounted && _liveEffects && revision != _liveRevision) _scheduleLiveEffects();
+    }
+  }
+
+  Future<void> _toggleLiveEffects(bool enabled) async {
+    setState(() => _liveEffects = enabled);
+    _liveTimer?.cancel();
+    _liveRevision++;
+    if (enabled) {
+      _scheduleLiveEffects();
+    } else if (_importedAudioFile != null) {
+      final position = _player.position;
+      final playing = _player.playing;
+      await _player.setFilePath(_importedAudioFile!.path);
+      await _player.seek(position);
+      if (playing) unawaited(_player.play());
+    }
+  }
+
   final AudioRecorder _recorder = AudioRecorder();
   final Stopwatch _recordingClock = Stopwatch();
   Timer? _recordingTicker;
@@ -91,6 +161,8 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
 
   @override
   void dispose() {
+    _liveTimer?.cancel();
+    _liveRevision++;
     _positionSub?.cancel();
     _stateSub?.cancel();
     _recordingTicker?.cancel();
@@ -913,7 +985,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
           max: 12,
           divisions: 48,
           activeColor: accentColor,
-          onChanged: _isProcessing ? null : (value) => setState(() => _eqGains[index] = value),
+          onChanged: _isProcessing ? null : (value) { setState(() => _eqGains[index] = value); _scheduleLiveEffects(); },
         ),
       ],
     );
@@ -971,6 +1043,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          SwitchListTile(title: const Text('معاينة تلقائية أثناء الضبط'), subtitle: const Text('قد يستغرق تحديث الصوت وقتاً حسب طول الملف'), value: _liveEffects, onChanged: _isProcessing ? null : _toggleLiveEffects),
           const Text('معادل الترددات EQ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           const SizedBox(height: 4),
           const Text('اضبط خمسة نطاقات ترددية بدقة من -12 إلى +12 ديسيبل.',
@@ -996,7 +1069,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
             max: 0.8,
             divisions: 16,
             activeColor: accentColor,
-            onChanged: _isProcessing ? null : (v) => setState(() => _reverbMix = v),
+            onChanged: _isProcessing ? null : (v) { setState(() => _reverbMix = v); _scheduleLiveEffects(); },
           ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1012,13 +1085,13 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
             max: 1,
             divisions: 10,
             activeColor: accentColor,
-            onChanged: _isProcessing ? null : (v) => setState(() => _reverbRoom = v),
+            onChanged: _isProcessing ? null : (v) { setState(() => _reverbRoom = v); _scheduleLiveEffects(); },
           ),
           const Text('اترك مقدار الصدى عند صفر إذا أردت تطبيق معادل الترددات فقط.',
               style: TextStyle(color: Colors.grey, fontSize: 11)),
           for (var i = 0; i < _extraEffects.length; i++) ...[
             Text('${['Delay (ms)', 'Echo', 'Bass (dB)', 'تقليل الضوضاء', 'سرعة الصوت', 'درجة النغمة'][i]}: ${_extraEffects[i].toStringAsFixed(2)}'),
-            Slider(value: _extraEffects[i], min: [0.0, 0.0, 0.0, 0.0, 0.5, 0.8][i], max: [2000.0, 0.8, 12.0, 30.0, 2.0, 1.25][i], onChanged: _isProcessing ? null : (v) => setState(() => _extraEffects[i] = v)),
+            Slider(value: _extraEffects[i], min: [0.0, 0.0, 0.0, 0.0, 0.5, 0.8][i], max: [2000.0, 0.8, 12.0, 30.0, 2.0, 1.25][i], onChanged: _isProcessing ? null : (v) { setState(() => _extraEffects[i] = v); _scheduleLiveEffects(); }),
           ],
           const SizedBox(height: 10),
           OutlinedButton.icon(
