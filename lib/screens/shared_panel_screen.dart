@@ -179,7 +179,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     try {
       final res = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'],
+        allowedExtensions: ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac', 'alac', 'amr', 'awb', 'wma', 'aiff', 'aif', 'ac3', 'eac3', '3gp', '3ga', 'oga', 'mka', 'caf', 'mp2', 'm4b', 'aifc', 'au', 'weba'],
         allowMultiple: false,
         withData: true,
       );
