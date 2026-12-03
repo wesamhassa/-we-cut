@@ -182,6 +182,7 @@ class FFmpegService {
     double high = 0,
     double reverbMix = 0,
     double reverbRoom = 0.5,
+    double outputVolume = 1.0,
     int delayMs = 0,
     double echoMix = 0,
     double bass = 0,
@@ -193,7 +194,7 @@ class FFmpegService {
     if (!await _hasAudioStream(input)) {
       throw Exception('الملف لا يحتوي على مسار صوتي.');
     }
-    final gains = [low, lowMid, mid, highMid, high, reverbMix, reverbRoom];
+    final gains = [low, lowMid, mid, highMid, high, reverbMix, reverbRoom, outputVolume];
     if (gains.any((value) => !value.isFinite)) {
       throw Exception('إعدادات المؤثرات تحتوي على قيمة غير صالحة.');
     }
@@ -221,6 +222,7 @@ class FFmpegService {
       bands.addAll(['aresample=48000', 'asetrate=${(48000 * safePitch).round()}', 'aresample=48000', 'atempo=${1 / safePitch}']);
     }
     if (speed != 1) bands.add('atempo=${speed.clamp(0.5, 2.0)}');
+    bands.add('volume=${outputVolume.clamp(0.0, 1.0).toStringAsFixed(3)}');
     final out = await _buildOutputPath('audio_studio', 'wav', folder: 'audio');
     final cmd = '-y -i "$input" -vn -af "${bands.join(',')}" '
         '-c:a pcm_s16le -ar 48000 "$out"';
