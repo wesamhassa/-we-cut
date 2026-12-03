@@ -51,6 +51,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
                   high: _eqGains[4],
                   reverbMix: _reverbMix,
                   reverbRoom: _reverbRoom,
+                  outputVolume: _outputVolume,
                   delayMs: _extraEffects[0].round(),
                   echoMix: _extraEffects[1],
                   bass: _extraEffects[2],
@@ -128,6 +129,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
   final List<double> _eqGains = [0, 0, 0, 0, 0];
   double _reverbMix = 0;
   double _reverbRoom = 0.5;
+  double _outputVolume = 1.0;
   final List<double> _extraEffects = [0, 0, 0, 0, 1, 1];
 
   static const Color accentColor = Color(0xFF4A91C2);
@@ -1005,6 +1007,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
                   high: _eqGains[4],
                   reverbMix: _reverbMix,
                   reverbRoom: _reverbRoom,
+                  outputVolume: _outputVolume,
                   delayMs: _extraEffects[0].round(),
                   echoMix: _extraEffects[1],
                   bass: _extraEffects[2],
@@ -1044,6 +1047,9 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SwitchListTile(title: const Text('معاينة تلقائية أثناء الضبط'), subtitle: const Text('قد يستغرق تحديث الصوت وقتاً حسب طول الملف'), value: _liveEffects, onChanged: _isProcessing ? null : _toggleLiveEffects),
+          Text('مستوى صوت التصدير: ${(_outputVolume * 100).round()}%'),
+          Slider(value: _outputVolume, min: 0, max: 1, divisions: 100, onChanged: _isProcessing ? null : (v) { setState(() => _outputVolume = v); _scheduleLiveEffects(); }),
+          OutlinedButton.icon(onPressed: _isProcessing ? null : _previewEffects, icon: const Icon(Icons.play_circle_outline), label: const Text('استمع قبل التصدير')),
           const Text('معادل الترددات EQ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           const SizedBox(height: 4),
           const Text('اضبط خمسة نطاقات ترددية بدقة من -12 إلى +12 ديسيبل.',
@@ -1099,6 +1105,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
               for (var i = 0; i < _eqGains.length; i++) { _eqGains[i] = 0; }
               _reverbMix = 0;
               _reverbRoom = 0.5;
+              _outputVolume = 1.0;
               _extraEffects.setAll(0, [0, 0, 0, 0, 1, 1]);
             }),
             icon: const Icon(Icons.restart_alt_rounded),
@@ -1117,6 +1124,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
                   high: _eqGains[4],
                   reverbMix: _reverbMix,
                   reverbRoom: _reverbRoom,
+                  outputVolume: _outputVolume,
                   delayMs: _extraEffects[0].round(),
                   echoMix: _extraEffects[1],
                   bass: _extraEffects[2],
