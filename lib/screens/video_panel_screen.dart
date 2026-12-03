@@ -40,6 +40,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
   String _targetFormat = 'mp4';
   String _platformPreset = 'reels';
   bool _cropToFill = true;
+  String _background = 'black';
 
   static const Map<String, Map<String, Object>> _platformPresets = {
     'reels': {'label': 'Full HD رأسي — Reels / TikTok / Shorts', 'width': 1080, 'height': 1920},
@@ -707,6 +708,17 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
             title: const Text('احتواء كامل (إظهار الفيديو كله)'),
             subtitle: const Text('يحافظ على كامل الصورة مع حواف عند الحاجة'),
           ),
+          if (!_cropToFill) DropdownButtonFormField<String>(
+            value: _background,
+            decoration: const InputDecoration(labelText: 'خلفية الفيديو'),
+            items: const [
+              DropdownMenuItem(value: 'black', child: Text('أسود')),
+              DropdownMenuItem(value: 'white', child: Text('أبيض')),
+              DropdownMenuItem(value: 'blue', child: Text('أزرق')),
+              DropdownMenuItem(value: 'blur', child: Text('خلفية ضبابية')),
+            ],
+            onChanged: _isProcessing ? null : (v) { if (v != null) setState(() => _background = v); },
+          ),
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
@@ -730,6 +742,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
                         width: width,
                         height: height,
                         cropToFill: _cropToFill,
+                        background: _background,
                         crf: _selectedCrf,
                       ),
                       'تجهيز الفيديو لمقاس المنصة',
