@@ -202,7 +202,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         type: allowAnyFallback ? FileType.any : FileType.custom,
         allowedExtensions: allowAnyFallback
             ? null
-            : ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'],
+            : ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac', 'alac', 'amr', 'awb', 'wma', 'aiff', 'aif', 'ac3', 'eac3', '3gp', '3ga', 'oga', 'mka', 'caf', 'mp2', 'm4b', 'aifc', 'au', 'weba'],
         allowMultiple: false,
         withData: true,
       ) : null;
@@ -768,7 +768,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
             label: const Text('فتح جميع أنواع الملفات'),
           ),
           const Text(
-            'الصيغ المدعومة: MP3، M4A، AAC، WAV، OGG، OPUS، FLAC',
+            'صيغ الاستيراد: MP3، M4A، AAC، WAV، OGG، OPUS، FLAC، AMR، WMA، AIFF وغيرها',
             style: TextStyle(fontSize: 11, color: Colors.grey),
             textAlign: TextAlign.center,
           ),
