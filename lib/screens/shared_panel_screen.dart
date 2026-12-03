@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'package:just_audio/just_audio.dart';
+import 'package:video_player/video_player.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
 
@@ -255,6 +258,69 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     }
   }
 
+  Future<void> _previewAudio(File file) async {
+    final player = AudioPlayer();
+    try {
+      await player.setFilePath(file.path);
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('معاينة الصوت'),
+        content: StreamBuilder<Duration>(stream: player.positionStream, builder: (context, snapshot) {
+          final max = (player.duration?.inMilliseconds ?? 1).clamp(1, 2147483647).toDouble();
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            Slider(value: (snapshot.data?.inMilliseconds ?? 0).toDouble().clamp(0.0, max).toDouble(), max: max, onChanged: (v) => player.seek(Duration(milliseconds: v.round()))),
+            StreamBuilder<bool>(stream: player.playingStream, builder: (context, state) => IconButton(icon: Icon(state.data == true ? Icons.pause : Icons.play_arrow), onPressed: () async {
+              if (player.playing) { await player.pause(); } else { if (player.processingState == ProcessingState.completed) await player.seek(Duration.zero); unawaited(player.play()); }
+            })),
+          ]);
+        }),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+      ));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت معاينة الصوت: $e')));
+    } finally { await player.dispose(); }
+  }
+
+  Future<void> _previewVideo(File file) async {
+    final player = VideoPlayerController.file(file);
+    try {
+      await player.initialize();
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('معاينة الفيديو'),
+        content: ValueListenableBuilder<VideoPlayerValue>(valueListenable: player, builder: (context, value, child) => Column(mainAxisSize: MainAxisSize.min, children: [
+          AspectRatio(aspectRatio: value.aspectRatio, child: VideoPlayer(player)),
+          VideoProgressIndicator(player, allowScrubbing: true),
+          IconButton(icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow), onPressed: () async {
+            if (value.isPlaying) { await player.pause(); } else { if (value.position >= value.duration) await player.seekTo(Duration.zero); await player.play(); }
+          }),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+      ));
+    } finally { await player.dispose(); }
+  }
+
+  Future<File> _mergeCurrent() => FFmpegService.mergeAudioToVideo(
+    videoPath: _baseVideoFile!.path, audioPath: _audioTrackFile!.path,
+    audioVolume: _audioVolume, keepOriginalVideoAudio: _keepOriginalVideoAudio,
+    originalAudioVolume: _originalVideoVolume,
+  );
+
+  Future<void> _previewMerge() async {
+    if (_isProcessing || _baseVideoFile == null || _audioTrackFile == null) return;
+    setState(() => _isProcessing = true);
+    File? preview;
+    try {
+      preview = await _mergeCurrent();
+      if (mounted) await _previewVideo(preview);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت معاينة الدمج: $e')));
+    } finally {
+      if (preview != null) { try { await preview.delete(); } catch (_) {} }
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   Widget _sectionCard({
     required String title,
     required IconData icon,
@@ -429,6 +495,10 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (_baseVideoFile != null)
+                      OutlinedButton.icon(onPressed: (_isProcessing || _isImporting) ? null : () async { try { await _previewVideo(_baseVideoFile!); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت معاينة الفيديو: $e'))); } }, icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة الفيديو الأصلي')),
+                    if (_audioTrackFile != null)
+                      OutlinedButton.icon(onPressed: (_isProcessing || _isImporting) ? null : () => _previewAudio(_audioTrackFile!), icon: const Icon(Icons.headphones), label: const Text('معاينة الصوت الأصلي')),
                     if (_baseVideoFile != null && _audioTrackFile != null) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -472,8 +542,9 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                               : (v) => setState(() => _originalVideoVolume = v),
                         ),
                       ],
+                      OutlinedButton.icon(onPressed: (_isProcessing || _isImporting) ? null : _previewMerge, icon: const Icon(Icons.preview), label: const Text('معاينة الدمج قبل التصدير')),
                       ElevatedButton.icon(
-                        onPressed: _isProcessing
+                        onPressed: (_isProcessing || _isImporting)
                             ? null
                             : () => _runSharedOperation(
                                   () => FFmpegService.mergeAudioToVideo(
@@ -487,7 +558,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                                   'دمج الصوت مع الفيديو',
                                 ),
                         icon: const Icon(Icons.layers_rounded),
-                        label: const Text('دمج الصوت مع الفيديو الآن'),
+                        label: const Text('تصدير الفيديو النهائي'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: accentColor,
                           foregroundColor: Colors.white,
