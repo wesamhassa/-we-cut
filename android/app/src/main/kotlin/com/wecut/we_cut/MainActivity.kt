@@ -26,7 +26,7 @@ class MainActivity : FlutterActivity() {
                         "chooseFolder" -> chooseFolder(result)
                         "createCloudFile" -> chooseCloudFile(call.argument<String>("fileName") ?: "export", call.argument<String>("mimeType") ?: "application/octet-stream", result)
                         "writeToFolder" -> writeToFolder(call.argument<String>("treeUri")!!, call.argument<String>("sourcePath")!!, call.argument<String>("fileName")!!, call.argument<String>("mimeType") ?: "application/octet-stream", result)
-                        "writeToUri" -> writeToUri(Uri.parse(call.argument<String>("uri")!!), call.argument<String>("sourcePath")!!, result)
+                        "writeToUri" -> writeToUri(call.argument<String>("uri")!!, call.argument<String>("sourcePath")!!, result)
                         else -> result.notImplemented()
                     }
                 } catch (error: Exception) {
