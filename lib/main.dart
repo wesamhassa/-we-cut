@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'screens/home_screen.dart';
+import 'screens/audio_panel_screen.dart';
+import 'screens/video_panel_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,8 +18,53 @@ void main() {
   runApp(const WeCutApp());
 }
 
-class WeCutApp extends StatelessWidget {
+class WeCutApp extends StatefulWidget {
   const WeCutApp({super.key});
+
+  @override
+  State<WeCutApp> createState() => _WeCutAppState();
+}
+
+class _WeCutAppState extends State<WeCutApp> {
+  final _navigator = GlobalKey<NavigatorState>();
+  static const _share = MethodChannel('com.wecut/share');
+  bool _receiving = false;
+  @override
+  void initState() {
+    super.initState();
+    _share.setMethodCallHandler((call) async {
+      if (call.method == 'available') await _receive();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _receive());
+  }
+
+  Future<void> _receive() async {
+    if (_receiving) return;
+    _receiving = true;
+    try {
+      final media = await _share.invokeMapMethod<String, dynamic>('receive');
+      if (!mounted || media == null) return;
+      final path = media['path'] as String;
+      _navigator.currentState?.push(MaterialPageRoute<void>(
+        builder: (_) => media['video'] == true ? VideoPanelScreen(sharedPath: path) : AudioPanelScreen(sharedPath: path),
+      ));
+    } on MissingPluginException {
+      // Sharing is Android-only.
+    } catch (e) {
+      final ctx = _navigator.currentContext;
+      if (mounted && ctx != null) {
+        showDialog<void>(context: ctx, builder: (_) => AlertDialog(title: const Text('تعذر استيراد الملف'), content: Text('$e')));
+      }
+    } finally {
+      _receiving = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _share.setMethodCallHandler(null);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,6 +72,7 @@ class WeCutApp extends StatelessWidget {
 
     return MaterialApp(
       title: 'WE CUT',
+      navigatorKey: _navigator,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
