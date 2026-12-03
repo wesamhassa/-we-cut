@@ -495,10 +495,9 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (_baseVideoFile != null)
-                      OutlinedButton.icon(onPressed: (_isProcessing || _isImporting) ? null : () async { try { await _previewVideo(_baseVideoFile!); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت معاينة الفيديو: $e'))); } }, icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة الفيديو الأصلي')),
-                    if (_audioTrackFile != null)
-                      OutlinedButton.icon(onPressed: (_isProcessing || _isImporting) ? null : () => _previewAudio(_audioTrackFile!), icon: const Icon(Icons.headphones), label: const Text('معاينة الصوت الأصلي')),
+                    OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null) ? null : () async { try { await _previewVideo(_baseVideoFile!); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت معاينة الفيديو: $e'))); } }, icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة الفيديو الأصلي')),
+                    OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _audioTrackFile == null) ? null : () => _previewAudio(_audioTrackFile!), icon: const Icon(Icons.headphones), label: const Text('معاينة الصوت الأصلي')),
+                    OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null || _audioTrackFile == null) ? null : _previewMerge, icon: const Icon(Icons.preview), label: const Text('معاينة الدمج قبل التصدير')),
                     if (_baseVideoFile != null && _audioTrackFile != null) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -507,7 +506,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                       ),
                       Slider(
                         value: _audioVolume,
-                        min: 0.2,
+                        min: 0.0,
                         max: 2.0,
                         activeColor: accentColor,
                         onChanged: _isProcessing
@@ -534,7 +533,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                         ),
                         Slider(
                           value: _originalVideoVolume,
-                          min: 0.05,
+                          min: 0.0,
                           max: 1.0,
                           activeColor: accentColor,
                           onChanged: _isProcessing
@@ -542,7 +541,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                               : (v) => setState(() => _originalVideoVolume = v),
                         ),
                       ],
-                      OutlinedButton.icon(onPressed: (_isProcessing || _isImporting) ? null : _previewMerge, icon: const Icon(Icons.preview), label: const Text('معاينة الدمج قبل التصدير')),
+
                       ElevatedButton.icon(
                         onPressed: (_isProcessing || _isImporting)
                             ? null
