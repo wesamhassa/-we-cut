@@ -12,7 +12,8 @@ import '../services/media_import_service.dart';
 import '../services/export_destination_service.dart';
 
 class VideoPanelScreen extends StatefulWidget {
-  const VideoPanelScreen({super.key});
+  const VideoPanelScreen({super.key, this.sharedPath});
+  final String? sharedPath;
 
   @override
   State<VideoPanelScreen> createState() => _VideoPanelScreenState();
@@ -55,6 +56,12 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
 
   static const Color accentColor = Color(0xFF4A91C2);
   static const Color darkGreen = Color(0xFF285E83);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.sharedPath != null) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _importVideo(sharedPath: widget.sharedPath); });
+  }
 
   @override
   void dispose() {
@@ -100,7 +107,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     return directory;
   }
 
-  Future<void> _importVideo({bool allowAnyFallback = false}) async {
+  Future<void> _importVideo({bool allowAnyFallback = false, String? sharedPath}) async {
     if (_isImporting || _isProcessing) return;
 
     setState(() {
@@ -110,15 +117,15 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     });
 
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = sharedPath == null ? await FilePicker.platform.pickFiles(
         type: allowAnyFallback ? FileType.any : FileType.video,
         allowMultiple: false,
         withData: false,
-      );
+      ) : null;
 
-      if (result == null || result.files.isEmpty) return;
+      if (sharedPath == null && (result == null || result.files.isEmpty)) return;
 
-      final picked = result.files.single;
+      final picked = sharedPath == null ? result!.files.single : PlatformFile(name: p.basename(sharedPath), size: await File(sharedPath).length(), path: sharedPath);
       final destination = await MediaImportService.importPickedFile(
         pickedFile: picked,
         subFolder: 'video',
