@@ -1,3 +1,4 @@
+import 'package:share_plus/share_plus.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -1144,6 +1145,17 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
               ],
               _buildStatusPanel(),
               if (_processedAudioFile != null) ...[
+                OutlinedButton.icon(
+                  onPressed: _isProcessing ? null : () async {
+                    try {
+                      await Share.shareXFiles([XFile(_processedAudioFile!.path)]);
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت المشاركة: $e')));
+                    }
+                  },
+                  icon: const Icon(Icons.share),
+                  label: const Text('مشاركة ونشر الملف'),
+                ),
                 const SizedBox(height: 12),
                 Card(
                   child: ListTile(
