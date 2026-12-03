@@ -182,6 +182,12 @@ class FFmpegService {
     double high = 0,
     double reverbMix = 0,
     double reverbRoom = 0.5,
+    int delayMs = 0,
+    double echoMix = 0,
+    double bass = 0,
+    double noiseReduction = 0,
+    double speed = 1,
+    double pitch = 1,
   }) async {
     await _validateInputFile(input);
     if (!await _hasAudioStream(input)) {
@@ -206,6 +212,15 @@ class FFmpegService {
       bands.add('aecho=0.85:0.85:$delay:${decay.toStringAsFixed(2)}');
     }
 
+    if (delayMs > 0) bands.add('adelay=${delayMs.clamp(0, 2000)}:all=1');
+    if (echoMix > 0) bands.add('aecho=0.8:0.8:350:${echoMix.clamp(0.0, 0.8)}');
+    if (bass != 0) bands.add('bass=g=${bass.clamp(0.0, 12.0)}');
+    if (noiseReduction > 0) bands.add('afftdn=nr=${noiseReduction.clamp(0.01, 30.0)}');
+    final safePitch = pitch.clamp(0.8, 1.25);
+    if (safePitch != 1) {
+      bands.addAll(['aresample=48000', 'asetrate=${(48000 * safePitch).round()}', 'aresample=48000', 'atempo=${1 / safePitch}']);
+    }
+    if (speed != 1) bands.add('atempo=${speed.clamp(0.5, 2.0)}');
     final out = await _buildOutputPath('audio_studio', 'wav', folder: 'audio');
     final cmd = '-y -i "$input" -vn -af "${bands.join(',')}" '
         '-c:a pcm_s16le -ar 48000 "$out"';
