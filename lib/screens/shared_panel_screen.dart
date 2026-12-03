@@ -1,3 +1,4 @@
+import 'package:share_plus/share_plus.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -571,6 +572,17 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                 ),
               ],
               if (_exportedFile != null) ...[
+                OutlinedButton.icon(
+                  onPressed: _isProcessing ? null : () async {
+                    try {
+                      await Share.shareXFiles([XFile(_exportedFile!.path)]);
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت المشاركة: $e')));
+                    }
+                  },
+                  icon: const Icon(Icons.share),
+                  label: const Text('مشاركة ونشر الملف'),
+                ),
                 const SizedBox(height: 12),
                 Card(
                   child: ListTile(
