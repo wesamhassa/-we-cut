@@ -56,6 +56,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
   final List<double> _eqGains = [0, 0, 0, 0, 0];
   double _reverbMix = 0;
   double _reverbRoom = 0.5;
+  final List<double> _extraEffects = [0, 0, 0, 0, 1, 1];
 
   static const Color accentColor = Color(0xFF4A91C2);
 
@@ -967,12 +968,17 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
           ),
           const Text('اترك مقدار الصدى عند صفر إذا أردت تطبيق معادل الترددات فقط.',
               style: TextStyle(color: Colors.grey, fontSize: 11)),
+          for (var i = 0; i < _extraEffects.length; i++) ...[
+            Text('${['Delay (ms)', 'Echo', 'Bass (dB)', 'تقليل الضوضاء', 'سرعة الصوت', 'درجة النغمة'][i]}: ${_extraEffects[i].toStringAsFixed(2)}'),
+            Slider(value: _extraEffects[i], min: [0.0, 0.0, 0.0, 0.0, 0.5, 0.8][i], max: [2000.0, 0.8, 12.0, 30.0, 2.0, 1.25][i], onChanged: _isProcessing ? null : (v) => setState(() => _extraEffects[i] = v)),
+          ],
           const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: _isProcessing ? null : () => setState(() {
               for (var i = 0; i < _eqGains.length; i++) { _eqGains[i] = 0; }
               _reverbMix = 0;
               _reverbRoom = 0.5;
+              _extraEffects.setAll(0, [0, 0, 0, 0, 1, 1]);
             }),
             icon: const Icon(Icons.restart_alt_rounded),
             label: const Text('إعادة ضبط المؤثرات'),
@@ -990,6 +996,12 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
                   high: _eqGains[4],
                   reverbMix: _reverbMix,
                   reverbRoom: _reverbRoom,
+                  delayMs: _extraEffects[0].round(),
+                  echoMix: _extraEffects[1],
+                  bass: _extraEffects[2],
+                  noiseReduction: _extraEffects[3],
+                  speed: _extraEffects[4],
+                  pitch: _extraEffects[5],
                 ),
                 'معالجة الصوت بالمعادل والصدى',
               );
