@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'video_panel_screen.dart';
 import 'audio_panel_screen.dart';
@@ -10,6 +14,47 @@ class HomeScreen extends StatelessWidget {
   static const Color _deepEmerald = Color(0xFF285E83);
   static const Color _gold = Color(0xFFC6A15B);
   static const Color _ivory = Color(0xFFF5F9FC);
+
+  Future<void> _checkUpdates(BuildContext context) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final request = await client.getUrl(Uri.parse('https://api.github.com/repos/wesamhassa/-we-cut/releases/latest'));
+      request.headers.set('Accept', 'application/vnd.github+json');
+      final response = await request.close().timeout(const Duration(seconds: 20));
+      if (response.statusCode == 404) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يوجد إصدار منشور متاح للتحديث حالياً')));
+        return;
+      }
+      if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
+      final data = jsonDecode(await response.transform(utf8.decoder).join()) as Map<String, dynamic>;
+      List<int> version(String v) => v.replaceFirst(RegExp(r'^v'), '').split('+').first.split('.').map(int.parse).toList();
+      final current = version(info.version);
+      final latest = version(data['tag_name'] as String);
+      int compare = 0;
+      for (var i = 0; i < 3; i++) {
+        compare = (i < latest.length ? latest[i] : 0).compareTo(i < current.length ? current[i] : 0);
+        if (compare != 0) break;
+      }
+      if (!context.mounted) return;
+      if (compare <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('أنت تستخدم أحدث إصدار: ${info.version}')));
+        return;
+      }
+      final uri = Uri.parse(data['html_url'] as String);
+      if (uri.scheme != 'https' || uri.host != 'github.com' || !uri.path.startsWith('/wesamhassa/-we-cut/releases/')) throw const FormatException('Invalid release URL');
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('تحديث جديد متاح'),
+        content: Text('الإصدار الحالي: ${info.version}\nالإصدار الجديد: ${data['tag_name']}\nحمّل APK من صفحة الإصدار وثبّته فوق النسخة الحالية إذا كان التوقيع مطابقاً.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('لاحقاً')),
+          TextButton(onPressed: () async { Navigator.pop(ctx); await launchUrl(uri, mode: LaunchMode.externalApplication); }, child: const Text('فتح صفحة التحديث')),
+        ],
+      ));
+    } catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر التحقق من التحديث: $e')));
+    } finally { client.close(force: true); }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +107,8 @@ class HomeScreen extends StatelessWidget {
                       tags: const ['نصوص عربية', 'آيات قرآنية', 'دمج المسارات'],
                       destination: const SharedPanelScreen(),
                     ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(onPressed: () => _checkUpdates(context), icon: const Icon(Icons.system_update), label: const Text('التحقق من تحديث التطبيق')),
                     const SizedBox(height: 22),
                     _buildPrinciplesCard(),
                   ],
