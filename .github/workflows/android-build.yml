@@ -38,6 +38,24 @@ jobs:
               path.write_text(content)
           PY
 
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
       - name: Remove generated placeholder test configuration
         run: |
           rm -f test/widget_test.dart analysis_options.yaml
