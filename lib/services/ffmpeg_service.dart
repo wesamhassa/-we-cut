@@ -295,6 +295,7 @@ class FFmpegService {
     required int width,
     required int height,
     required bool cropToFill,
+    String background = 'black',
     int crf = 23,
   }) async {
     await _validateInputFile(input);
@@ -309,14 +310,15 @@ class FFmpegService {
       'mp4',
       folder: 'exports',
     );
+    final safeColor = ['black', 'white', 'blue'].contains(background) ? background : 'black';
     final scaleFilter = cropToFill
         ? 'scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height'
         : 'scale=$width:$height:force_original_aspect_ratio=decrease,'
-          'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=black';
+          'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=$safeColor';
     final safeCrf = crf.clamp(18, 35);
     final cmd =
-        '-y -i "$input" -vf "$scaleFilter,setsar=1,fps=30,format=yuv420p" '
-        '-map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf $safeCrf '
+        '-y -i "$input" ${!cropToFill && background == 'blur' ? '-filter_complex "[0:v]split=2[bg][fg];[bg]scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height,boxblur=20:2[b];[fg]scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2[f];[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"' : '-vf "$scaleFilter,setsar=1,fps=30,format=yuv420p"'} '
+        '-map ${!cropToFill && background == 'blur' ? '"[v]"' : '0:v:0'} -map 0:a? -c:v libx264 -preset veryfast -crf $safeCrf '
         '-c:a aac -b:a 192k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
