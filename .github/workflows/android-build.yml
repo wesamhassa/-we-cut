@@ -48,6 +48,9 @@ jobs:
           ET.register_namespace("android", ns[1:-1])
           tree = ET.parse(p)
           activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
           for mime in ("audio/*", "video/*"):
               f = ET.SubElement(activity, "intent-filter")
               ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
