@@ -919,6 +919,50 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     );
   }
 
+  Future<void> _previewEffects() async {
+    if (_isProcessing || _importedAudioFile == null) return;
+    setState(() => _isProcessing = true);
+    File? preview;
+    try {
+      preview = await FFmpegService.applyAudioEffects(
+                  input: _importedAudioFile!.path,
+                  low: _eqGains[0],
+                  lowMid: _eqGains[1],
+                  mid: _eqGains[2],
+                  highMid: _eqGains[3],
+                  high: _eqGains[4],
+                  reverbMix: _reverbMix,
+                  reverbRoom: _reverbRoom,
+                  delayMs: _extraEffects[0].round(),
+                  echoMix: _extraEffects[1],
+                  bass: _extraEffects[2],
+                  noiseReduction: _extraEffects[3],
+                  speed: _extraEffects[4],
+                  pitch: _extraEffects[5],
+                );
+      if (!mounted) return;
+      final player = AudioPlayer();
+      try {
+        await _player.pause();
+        await player.setFilePath(preview.path);
+        if (!mounted) return;
+        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('معاينة المؤثرات'),
+          content: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            IconButton(onPressed: () { player.play(); }, icon: const Icon(Icons.play_arrow)),
+            IconButton(onPressed: () { player.pause(); }, icon: const Icon(Icons.pause)),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+        ));
+      } finally { await player.dispose(); }
+    } catch (e) {
+      if (mounted) setState(() { _statusMessage = 'تعذرت المعاينة: $e'; _isError = true; });
+    } finally {
+      if (preview != null && await preview.exists()) await preview.delete();
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   Widget _buildAudioEffectsPanel() {
     if (_importedAudioFile == null) return const SizedBox.shrink();
     return _sectionCard(
@@ -1019,6 +1063,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
             ),
           ),
           const SizedBox(height: 4),
+          OutlinedButton.icon(onPressed: _isProcessing ? null : _previewEffects, icon: const Icon(Icons.headphones), label: const Text('معاينة المؤثرات قبل الحفظ')),
           const Text('يُحفظ الناتج كملف WAV جديد، ولا يُستبدل الملف الأصلي.',
               textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 11)),
         ],
