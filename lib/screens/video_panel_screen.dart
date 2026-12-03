@@ -1,3 +1,4 @@
+import 'package:share_plus/share_plus.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -46,6 +47,8 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     'feed': {'label': 'Full HD — منشور عمودي', 'width': 1080, 'height': 1350},
     'square': {'label': 'Full HD — منشور مربع', 'width': 1080, 'height': 1080},
     'youtube': {'label': 'Full HD أفقي — YouTube', 'width': 1920, 'height': 1080},
+    'classic': {'label': '4:3 تقليدي', 'width': 1440, 'height': 1080},
+    'cinema': {'label': '21:9 سينمائي', 'width': 1680, 'height': 720},
     'facebook': {'label': 'HD أفقي — Facebook', 'width': 1280, 'height': 720},
   };
 
@@ -953,6 +956,17 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               ],
               _buildStatusPanel(),
               if (_processedOutputFile != null) ...[
+                OutlinedButton.icon(
+                  onPressed: _isProcessing ? null : () async {
+                    try {
+                      await Share.shareXFiles([XFile(_processedOutputFile!.path)]);
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت المشاركة: $e')));
+                    }
+                  },
+                  icon: const Icon(Icons.share),
+                  label: const Text('مشاركة ونشر الملف'),
+                ),
                 const SizedBox(height: 12),
                 Card(
                   child: ListTile(
