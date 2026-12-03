@@ -14,7 +14,8 @@ import '../services/media_import_service.dart';
 import '../services/export_destination_service.dart';
 
 class AudioPanelScreen extends StatefulWidget {
-  const AudioPanelScreen({super.key});
+  const AudioPanelScreen({super.key, this.sharedPath});
+  final String? sharedPath;
 
   @override
   State<AudioPanelScreen> createState() => _AudioPanelScreenState();
@@ -64,6 +65,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.sharedPath != null) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _importMp3Audio(sharedPath: widget.sharedPath); });
 
     _positionSub = _player.positionStream.listen((position) {
       if (!mounted) return;
@@ -113,6 +115,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
 
   Future<void> _importMp3Audio({
     bool allowAnyFallback = false,
+    String? sharedPath,
   }) async {
     if (_isImporting || _isProcessing) return;
 
@@ -123,18 +126,18 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     });
 
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = sharedPath == null ? await FilePicker.platform.pickFiles(
         type: allowAnyFallback ? FileType.any : FileType.custom,
         allowedExtensions: allowAnyFallback
             ? null
             : ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'],
         allowMultiple: false,
         withData: true,
-      );
+      ) : null;
 
-      if (result == null || result.files.isEmpty) return;
+      if (sharedPath == null && (result == null || result.files.isEmpty)) return;
 
-      final picked = result.files.single;
+      final picked = sharedPath == null ? result!.files.single : PlatformFile(name: p.basename(sharedPath), size: await File(sharedPath).length(), path: sharedPath);
       final destination = await MediaImportService.importPickedFile(
         pickedFile: picked,
         subFolder: 'audio',
