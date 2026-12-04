@@ -18,6 +18,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
   final _text = TextEditingController();
   String _format = 'txt';
   TranscriptionResult? _result;
+  String? _audioPath;
   bool _edited = false;
   String _status = 'يمكنك كتابة النص أو استيراد ملف تفريغ.';
   bool _busy = false;
@@ -64,6 +65,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     setState(() {
       _text.text = value;
       _result = null;
+      _audioPath = null;
       _edited = false;
       _format = ['txt','srt','vtt'].contains(format) ? format : 'txt';
       _dirty = false;
@@ -103,6 +105,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     if (!mounted) return;
     setState(() {
       _result = result;
+      _audioPath = entry.path;
       _edited = false;
       _text.text = result.text;
       _format = 'txt';
@@ -114,7 +117,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
   Future<void> _editTimings() async {
     final result = _result;
     if (result == null || _edited || result.segments.isEmpty) return;
-    final next = await Navigator.push<TranscriptionResult>(context, MaterialPageRoute(builder: (_) => TimingEditor(result: result)));
+    final next = await Navigator.push<TranscriptionResult>(context, MaterialPageRoute(builder: (_) => TimingEditor(result: result, audioPath: _audioPath)));
     if (!mounted || next == null) return;
     setState(() { _result = next; _text.text = next.export(_format); _dirty = true; });
   }

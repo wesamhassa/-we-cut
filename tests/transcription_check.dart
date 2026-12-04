@@ -26,5 +26,10 @@ void main() {
   rejected = false;
   try { result.shift(-500); } on FormatException { rejected = true; }
   check(rejected, 'Reject negative shift');
+  check(result.activeSegmentAt(124) == -1, 'Before cue');
+  check(result.activeSegmentAt(125) == 0, 'Start boundary');
+  check(result.activeSegmentAt(2499) == 0, 'Inside cue');
+  check(result.activeSegmentAt(2500) == -1, 'Exclusive end');
+  check(result.activeSegmentAt(3661010) == 1, 'Long recording cue');
   print('Transcript serialization checks passed');
 }

@@ -47,6 +47,14 @@ class TranscriptionResult {
   TranscriptionResult shift(int milliseconds) => withSegments(segments.map((x) =>
       TranscriptSegment(x.startMs + milliseconds, x.endMs + milliseconds, x.text)).toList());
 
+  int activeSegmentAt(int ms) {
+    for (var i = segments.length - 1; i >= 0; i--) {
+      final cue = segments[i];
+      if (cue.startMs <= ms && ms < cue.endMs) return i;
+    }
+    return -1;
+  }
+
   static String timestamp(int ms, bool vtt) {
     String pad(int n, int width) => n.toString().padLeft(width, '0');
     return '${pad(ms ~/ 3600000, 2)}:${pad(ms ~/ 60000 % 60, 2)}:${pad(ms ~/ 1000 % 60, 2)}${vtt ? "." : ","}${pad(ms % 1000, 3)}';
