@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import '../services/transcription_service.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -65,6 +66,44 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     });
   }
 
+  Future<void> _transcribe() async {
+    if (!await _confirmReplace() || !mounted) return;
+    final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['mp3','wav','m4a','aac','ogg','flac','mp4','webm'], allowMultiple: false);
+    if (picked == null || !mounted) return;
+    final entry = picked.files.single;
+    if (entry.path == null || entry.size > TranscriptionService.maxAudioBytes) {
+      setState(() => _status = 'اختر ملفاً لا يتجاوز 100 ميجابايت.');
+      return;
+    }
+    String endpoint = '', token = '';
+    final approved = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('التفريغ عبر خادمك'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('سيُرسل التسجيل إلى الخادم الذي تحدده فقط. استخدم خادماً موثوقاً واتصال HTTPS.'),
+        TextField(keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الخادم HTTPS'), onChanged: (v) => endpoint = v.trim()),
+        const SizedBox(height: 8),
+        TextField(obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'رمز الوصول للخادم'), onChanged: (v) => token = v.trim()),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('أوافق وأرسل التسجيل')),
+      ],
+    ));
+    if (approved != true || !mounted) return;
+    setState(() => _status = 'جاري رفع الملف ومعالجة الصوت...');
+    final result = await TranscriptionService.transcribe(
+      endpoint: endpoint, token: token, file: File(entry.path!),
+      onProgress: (fraction) { if (mounted) setState(() => _status = fraction >= 1 ? 'اكتمل رفع الملف؛ جاري التفريغ على الخادم...' : 'رفع التسجيل: ${(fraction * 100).floor()}%'); },
+    );
+    if (!mounted) return;
+    setState(() {
+      _text.text = result;
+      _format = 'txt';
+      _dirty = true;
+      _status = 'اكتمل التفريغ. راجع النص قبل المشاركة.';
+    });
+  }
+
   Future<void> _share() async {
     final value = _text.text;
     if (value.trim().isEmpty || utf8.encode(value).length > _limit) {
@@ -98,9 +137,10 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       body: SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('مراجعة نصوص التفريغ محلياً. لا يرسل هذا المحرر التسجيلات إلى الإنترنت ولا يحول الصوت إلى نص تلقائياً.'),
+          const Text('حرّر النص محلياً أو حوّل الصوت إلى نص عبر خادم HTTPS تختاره. لا يُرفع أي تسجيل إلا بموافقتك.'),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(onPressed: _busy ? null : () => _run(_transcribe), icon: const Icon(Icons.record_voice_over), label: const Text('تحويل الصوت إلى نص')),
             FilledButton.icon(onPressed: _busy ? null : () => _run(_import), icon: const Icon(Icons.folder_open), label: const Text('استيراد')),
             OutlinedButton.icon(onPressed: _busy ? null : () => _run(() async {
               await Clipboard.setData(ClipboardData(text: _text.text));
