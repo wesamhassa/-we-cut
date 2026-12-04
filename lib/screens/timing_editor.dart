@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:file_picker/file_picker.dart';
 import '../services/transcription_service.dart';
+import '../services/waveform_service.dart';
 
 class TimingEditor extends StatefulWidget {
   const TimingEditor({super.key, required this.result, this.audioPath});
@@ -17,18 +18,58 @@ class _TimingEditorState extends State<TimingEditor> {
   bool _loadingAudio = false;
   bool _ready = false;
   String? _audioError;
+  List<double> _peaks = const [];
+  bool _waveLoading = false;
+  int _waveGeneration = 0;
+  TranscriptSegment? _loop;
+  bool _loopSeeking = false;
+  StreamSubscription<Duration>? _loopSub;
+  Future<void> _loadWave(String path, Duration duration) async {
+    final generation = ++_waveGeneration;
+    if (mounted) setState(() { _waveLoading = true; _peaks = const []; });
+    try {
+      final values = await WaveformService.extract(path, duration);
+      if (mounted && generation == _waveGeneration) setState(() => _peaks = values);
+    } catch (_) {
+      // Audio playback remains available if FFmpeg cannot extract a waveform.
+    } finally {
+      if (mounted && generation == _waveGeneration) setState(() => _waveLoading = false);
+    }
+  }
+  Future<void> _repeat(TranscriptSegment cue) async {
+    final duration = _player.duration?.inMilliseconds ?? 0;
+    if (!_ready || cue.startMs >= duration || cue.endMs > duration) { error(); return; }
+    setState(() => _loop = cue);
+    await _seek(cue.startMs);
+    if (mounted && !_player.playing) await _toggle();
+  }
+  void _clearLoop() { if (_loop != null && mounted) setState(() => _loop = null); }
+
   @override
   void initState() {
     super.initState();
+    _loopSub = _player.positionStream.listen((position) async {
+      final cue = _loop;
+      if (cue == null || !_player.playing || _loopSeeking || !mounted) return;
+      if (position.inMilliseconds >= cue.endMs) {
+        _loopSeeking = true;
+        try { await _seek(cue.startMs); } finally { _loopSeeking = false; }
+      }
+    });
     if (widget.audioPath != null) unawaited(_loadAudio(widget.audioPath!));
   }
   Future<void> _loadAudio(String path) async {
     if (_loadingAudio || !mounted) return;
-    setState(() { _loadingAudio = true; _ready = false; _audioError = null; });
+    ++_waveGeneration;
+    setState(() { _loadingAudio = true; _ready = false; _audioError = null; _loop = null; _peaks = const []; _waveLoading = false; });
     try {
       await _player.stop();
       await _player.setFilePath(path);
-      if (mounted) setState(() => _ready = true);
+      if (mounted) {
+        setState(() => _ready = true);
+        final duration = _player.duration;
+        if (duration != null) unawaited(_loadWave(path, duration));
+      }
     } catch (_) {
       if (mounted) setState(() => _audioError = 'تعذر تشغيل التسجيل. اختر ملفاً صوتياً مدعوماً.');
     } finally {
@@ -71,7 +112,7 @@ class _TimingEditorState extends State<TimingEditor> {
     }
   }
   @override
-  void dispose() { unawaited(_player.dispose()); super.dispose(); }
+  void dispose() { ++_waveGeneration; _loopSub?.cancel(); unawaited(_player.dispose()); super.dispose(); }
   Widget _transport(Duration position) {
     final total = _player.duration?.inMilliseconds ?? 0;
     final ms = position.inMilliseconds.clamp(0, total).toInt();
@@ -87,8 +128,17 @@ class _TimingEditorState extends State<TimingEditor> {
             builder: (context, state) => IconButton(tooltip: 'تشغيل أو إيقاف', onPressed: _toggle, icon: Icon(state.data?.playing == true && state.data?.processingState != ProcessingState.completed ? Icons.pause_circle : Icons.play_circle))),
           IconButton(tooltip: 'تقديم خمس ثوانٍ', onPressed: () => _seek(ms + 5000), icon: const Icon(Icons.fast_forward)),
         ]),
+        if (_waveLoading) const Text('جاري استخراج الموجة الصوتية...'),
+        if (_peaks.isNotEmpty) LayoutBuilder(builder: (context, constraints) =>
+          GestureDetector(onTapDown: (details) {
+            _clearLoop();
+            if (constraints.maxWidth > 0) _seek((details.localPosition.dx / constraints.maxWidth * total).round());
+          }, child: SizedBox(width: double.infinity, height: 48,
+            child: CustomPaint(painter: _WavePainter(_peaks, total > 0 ? ms / total : 0)))),
+        if (!_waveLoading && _peaks.isEmpty) const Text('الموجة غير متاحة لهذا التسجيل', style:TextStyle(fontSize:11)),
+        if (_loop != null) TextButton.icon(onPressed:_clearLoop,icon:const Icon(Icons.repeat),label:const Text('إيقاف تكرار الجملة')),
         Slider(value: ms.toDouble(), max: total > 0 ? total.toDouble() : 1.0,
-          onChanged: total > 0 ? (value) => _seek(value.round()) : null),
+          onChanged: total > 0 ? (value) { _clearLoop(); _seek(value.round()); } : null),
         Text('${TranscriptionResult.timestamp(ms,true)} / ${TranscriptionResult.timestamp(total,true)}', textDirection: TextDirection.ltr),
       ],
     ]);
@@ -96,6 +146,7 @@ class _TimingEditorState extends State<TimingEditor> {
   final _undo = <TranscriptionResult>[];
   final _redo = <TranscriptionResult>[];
   void _apply(TranscriptionResult next) {
+    _clearLoop();
     setState(() {
       _undo.add(result);
       if (_undo.length > 30) _undo.removeAt(0);
@@ -104,10 +155,12 @@ class _TimingEditorState extends State<TimingEditor> {
     });
   }
   void _undoEdit() {
+    _clearLoop();
     if (_undo.isEmpty) return;
     setState(() { _redo.add(result); result = _undo.removeLast(); });
   }
   void _redoEdit() {
+    _clearLoop();
     if (_redo.isEmpty) return;
     setState(() { _undo.add(result); result = _redo.removeLast(); });
   }
@@ -194,7 +247,9 @@ class _TimingEditorState extends State<TimingEditor> {
                 if(action=='edit') edit(i);
                 if(action=='split') _split(i);
                 if(action=='merge') _merge(i);
+                if(action=='repeat') _repeat(cue);
               },itemBuilder:(_)=>[
+                PopupMenuItem(value:'repeat',enabled:_ready,child:const Text('تكرار الجملة')),
                 const PopupMenuItem(value:'edit',child:Text('تعديل')),
                 const PopupMenuItem(value:'split',child:Text('تقسيم الجملة')),
                 PopupMenuItem(value:'merge',enabled:i+1<result.segments.length,child:const Text('دمج مع التالية')),
@@ -204,4 +259,27 @@ class _TimingEditorState extends State<TimingEditor> {
       },
     )),
   );
+}
+
+class _WavePainter extends CustomPainter {
+  const _WavePainter(this.peaks, this.progress);
+  final List<double> peaks;
+  final double progress;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (peaks.isEmpty) return;
+    final step = size.width / peaks.length;
+    final paint = Paint()..strokeWidth = (step * .65).clamp(.5, 4).toDouble()..strokeCap = StrokeCap.round;
+    for (var i = 0; i < peaks.length; i++) {
+      final x = (i + .5) * step;
+      final h = (peaks[i] * size.height / 2).clamp(1.0, size.height / 2).toDouble();
+      paint.color = i / peaks.length <= progress ? const Color(0xFF285E83) : const Color(0xFF93C5E4);
+      canvas.drawLine(Offset(x,size.height/2-h),Offset(x,size.height/2+h),paint);
+    }
+    paint..color=const Color(0xFFC6A15B)..strokeWidth=2;
+    final x = size.width * progress.clamp(0,1);
+    canvas.drawLine(Offset(x,0),Offset(x,size.height),paint);
+  }
+  @override
+  bool shouldRepaint(covariant _WavePainter oldDelegate) => oldDelegate.peaks != peaks || oldDelegate.progress != progress;
 }

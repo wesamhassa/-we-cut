@@ -88,6 +88,9 @@ jobs:
       - name: Check local draft persistence
         run: dart run tests/transcript_draft_check.dart
 
+      - name: Check waveform peak extraction
+        run: dart run tests/waveform_check.dart
+
       - name: Build release APK
         run: flutter build apk --release
 
