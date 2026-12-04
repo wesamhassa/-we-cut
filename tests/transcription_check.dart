@@ -31,5 +31,13 @@ void main() {
   check(result.activeSegmentAt(2499) == 0, 'Inside cue');
   check(result.activeSegmentAt(2500) == -1, 'Exclusive end');
   check(result.activeSegmentAt(3661010) == 1, 'Long recording cue');
+  final original = TranscriptionResult.fromJson({'text':'السلام عليكم','segments':[{'start':1,'end':3,'text':'السلام عليكم'}]});
+  final split = original.splitSegment(0,2000,1);
+  check(split.segments.length == 2 && split.segments.first.endMs == 2000 && split.segments.last.startMs == 2000, 'Split boundaries');
+  check(split.text == original.text, 'Preserve words');
+  check(split.mergeNext(0).export('srt') == original.export('srt'), 'Merge restores cue');
+  rejected = false;
+  try { original.splitSegment(0,1000,1); } on FormatException { rejected = true; }
+  check(rejected, 'Reject boundary split');
   print('Transcript serialization checks passed');
 }

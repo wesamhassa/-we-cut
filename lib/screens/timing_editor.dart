@@ -93,9 +93,56 @@ class _TimingEditorState extends State<TimingEditor> {
       ],
     ]);
   }
+  final _undo = <TranscriptionResult>[];
+  final _redo = <TranscriptionResult>[];
+  void _apply(TranscriptionResult next) {
+    setState(() {
+      _undo.add(result);
+      if (_undo.length > 30) _undo.removeAt(0);
+      _redo.clear();
+      result = next;
+    });
+  }
+  void _undoEdit() {
+    if (_undo.isEmpty) return;
+    setState(() { _redo.add(result); result = _undo.removeLast(); });
+  }
+  void _redoEdit() {
+    if (_redo.isEmpty) return;
+    setState(() { _undo.add(result); result = _redo.removeLast(); });
+  }
+  Future<void> _split(int i) async {
+    final cue = result.segments[i];
+    final words = cue.text.trim().split(RegExp(r'\s+'));
+    if (words.length < 2 || cue.endMs - cue.startMs < 2) { error(); return; }
+    var word = words.length ~/ 2;
+    var seconds = ((cue.startMs + cue.endMs) / 2000).toStringAsFixed(3);
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: const Text('تقسيم الجملة'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextFormField(initialValue: seconds, keyboardType: const TextInputType.numberWithOptions(decimal:true), decoration: const InputDecoration(labelText:'لحظة الفصل بالثواني'), onChanged:(v)=>seconds=v),
+          DropdownButton<int>(isExpanded:true, value:word, items: List.generate(words.length-1,(n)=>DropdownMenuItem(value:n+1,child:Text('بعد: ' + words[n],overflow:TextOverflow.ellipsis))), onChanged:(v){if(v!=null)update(()=>word=v);}),
+          Text(words.take(word).join(' ')),
+          const Divider(),
+          Text(words.skip(word).join(' ')),
+        ])),
+        actions: [TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('تقسيم'))],
+      ),
+    ));
+    if (!mounted || ok != true) return;
+    try {
+      final time = double.parse(seconds);
+      if (!time.isFinite || time < 0 || time > 86400) throw const FormatException('time');
+      _apply(result.splitSegment(i,(time*1000).round(),word));
+    } on FormatException { error(); }
+  }
+  void _merge(int i) {
+    try { _apply(result.mergeNext(i)); } on FormatException { error(); }
+  }
   void error() => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('التوقيت غير صالح أو يسبق الصفر أو ترتيب المقاطع.')));
   void shift(int ms) {
-    try { final next = result.shift(ms); setState(() => result = next); }
+    try { final next = result.shift(ms); _apply(next); }
     on FormatException { error(); }
   }
   Future<void> edit(int i) async {
@@ -124,7 +171,7 @@ class _TimingEditorState extends State<TimingEditor> {
   }
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title:const Text('تحرير التوقيتات'),actions:[TextButton(onPressed:()=>Navigator.pop(context,result),child:const Text('اعتماد',style:TextStyle(color:Colors.white)))]),
+    appBar: AppBar(title:const Text('تحرير التوقيتات'),actions:[IconButton(tooltip:'تراجع',onPressed:_undo.isEmpty?null:_undoEdit,icon:const Icon(Icons.undo)),IconButton(tooltip:'إعادة',onPressed:_redo.isEmpty?null:_redoEdit,icon:const Icon(Icons.redo)),TextButton(onPressed:()=>Navigator.pop(context,result),child:const Text('اعتماد',style:TextStyle(color:Colors.white)))]),
     body: SafeArea(child: StreamBuilder<Duration>(
       stream: _player.positionStream, initialData: Duration.zero,
       builder: (context, snapshot) {
@@ -143,7 +190,15 @@ class _TimingEditorState extends State<TimingEditor> {
             return ListTile(selected: i == active, selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
               title:Text(cue.text),subtitle:Text('${TranscriptionResult.timestamp(cue.startMs,true)} — ${TranscriptionResult.timestamp(cue.endMs,true)}',textDirection:TextDirection.ltr),
               leading: IconButton(tooltip: 'الانتقال إلى بداية الجملة', onPressed: _ready ? () => _seek(cue.startMs) : null, icon: const Icon(Icons.play_arrow)),
-              trailing:const Icon(Icons.edit),onTap:()=>edit(i));
+              trailing: PopupMenuButton<String>(onSelected:(action){
+                if(action=='edit') edit(i);
+                if(action=='split') _split(i);
+                if(action=='merge') _merge(i);
+              },itemBuilder:(_)=>[
+                const PopupMenuItem(value:'edit',child:Text('تعديل')),
+                const PopupMenuItem(value:'split',child:Text('تقسيم الجملة')),
+                PopupMenuItem(value:'merge',enabled:i+1<result.segments.length,child:const Text('دمج مع التالية')),
+              ]),onTap:()=>edit(i));
           })),
         ]);
       },

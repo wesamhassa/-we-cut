@@ -47,6 +47,31 @@ class TranscriptionResult {
   TranscriptionResult shift(int milliseconds) => withSegments(segments.map((x) =>
       TranscriptSegment(x.startMs + milliseconds, x.endMs + milliseconds, x.text)).toList());
 
+  TranscriptionResult splitSegment(int index, int splitMs, int wordIndex) {
+    final cue = segments[index];
+    final words = cue.text.trim().split(RegExp(r'\s+'));
+    if (splitMs <= cue.startMs || splitMs >= cue.endMs ||
+        wordIndex <= 0 || wordIndex >= words.length) {
+      throw const FormatException('Invalid split');
+    }
+    final items = segments.toList();
+    items.replaceRange(index, index + 1, [
+      TranscriptSegment(cue.startMs, splitMs, words.take(wordIndex).join(' ')),
+      TranscriptSegment(splitMs, cue.endMs, words.skip(wordIndex).join(' ')),
+    ]);
+    return withSegments(items);
+  }
+
+  TranscriptionResult mergeNext(int index) {
+    if (index < 0 || index + 1 >= segments.length) throw const FormatException('No next cue');
+    final a = segments[index], b = segments[index + 1];
+    final items = segments.toList();
+    items.replaceRange(index, index + 2, [
+      TranscriptSegment(a.startMs, a.endMs > b.endMs ? a.endMs : b.endMs, a.text + ' ' + b.text),
+    ]);
+    return withSegments(items);
+  }
+
   int activeSegmentAt(int ms) {
     for (var i = segments.length - 1; i >= 0; i--) {
       final cue = segments[i];
