@@ -1,3 +1,4 @@
+import 'time_range_dialog.dart';
 import 'dart:async';
 import 'package:just_audio/just_audio.dart';
 import 'package:video_player/video_player.dart';
@@ -29,6 +30,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
   File? _baseVideoFile;
   File? _audioTrackFile;
   File? _exportedFile;
+  RangeValues? _videoRange, _audioRange;
 
   String _baseVideoName = '';
   String _audioTrackName = '';
@@ -150,6 +152,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
       if (!mounted) return;
       setState(() {
         _baseVideoFile = safeFile;
+        _videoRange = null;
         _baseVideoName = picked.name;
         _statusMessage = 'تم تجهيز الفيديو الأساسي بنجاح.';
         _isError = false;
@@ -197,6 +200,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
       if (!mounted) return;
       setState(() {
         _audioTrackFile = safeFile;
+        _audioRange = null;
         _audioTrackName = picked.name;
         _statusMessage = 'تم تجهيز المسار الصوتي بنجاح.';
         _isError = false;
@@ -300,11 +304,56 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
     } finally { await player.dispose(); }
   }
 
-  Future<File> _mergeCurrent() => FFmpegService.mergeAudioToVideo(
-    videoPath: _baseVideoFile!.path, audioPath: _audioTrackFile!.path,
-    audioVolume: _audioVolume, keepOriginalVideoAudio: _keepOriginalVideoAudio,
-    originalAudioVolume: _originalVideoVolume,
-  );
+  Future<void> _editMergeRange(bool video) async {
+    final file = video ? _baseVideoFile : _audioTrackFile;
+    if (file == null || _isProcessing || _isImporting) return;
+    Duration? duration;
+    setState(() => _isImporting = true);
+    try {
+      if (video) {
+        final controller = VideoPlayerController.file(file);
+        try { await controller.initialize(); duration = controller.value.duration; }
+        finally { await controller.dispose(); }
+      } else {
+        final player = AudioPlayer();
+        try { duration = await player.setFilePath(file.path); }
+        finally { await player.dispose(); }
+      }
+      if (!mounted) return;
+      final max = duration?.inMilliseconds.toDouble() ?? 0.0;
+      if (max <= 0) throw Exception('تعذر تحديد مدة الملف');
+      final range = await editTimeRange(context, (video ? _videoRange : _audioRange) ?? RangeValues(0, max), max);
+      if (mounted && range != null) setState(() { if (video) { _videoRange = range; } else { _audioRange = range; } });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تحديد التوقيت: $e')));
+    } finally {
+      if (mounted) setState(() => _isImporting = false);
+    }
+  }
+
+  String _rangeLabel(RangeValues? range) {
+    if (range == null) return 'الملف كامل';
+    String fmt(double ms) {
+      final d = Duration(milliseconds: ms.round());
+      return '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}.${(d.inMilliseconds % 1000).toString().padLeft(3, '0')}';
+    }
+    return '${fmt(range.start)} — ${fmt(range.end)}';
+  }
+
+  Future<File> _mergeCurrent() async {
+    final video = _baseVideoFile!;
+    final audio = _audioTrackFile!;
+    final vr = _videoRange, ar = _audioRange;
+    File? cutVideo, cutAudio;
+    try {
+      if (vr != null) cutVideo = await FFmpegService.trimVideo(input: video.path, start: Duration(milliseconds: vr.start.round()), end: Duration(milliseconds: vr.end.round()));
+      if (ar != null) cutAudio = await FFmpegService.trimAudio(input: audio.path, start: Duration(milliseconds: ar.start.round()), end: Duration(milliseconds: ar.end.round()));
+      return await FFmpegService.mergeAudioToVideo(videoPath: (cutVideo ?? video).path, audioPath: (cutAudio ?? audio).path, audioVolume: _audioVolume, keepOriginalVideoAudio: _keepOriginalVideoAudio, originalAudioVolume: _originalVideoVolume);
+    } finally {
+      try { await cutVideo?.delete(); } catch (_) {}
+      try { await cutAudio?.delete(); } catch (_) {}
+    }
+  }
 
   Future<void> _previewMerge() async {
     if (_isProcessing || _baseVideoFile == null || _audioTrackFile == null) return;
@@ -498,6 +547,9 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null) ? null : () async { try { await _previewVideo(_baseVideoFile!); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت معاينة الفيديو: $e'))); } }, icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة الفيديو الأصلي')),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _audioTrackFile == null) ? null : () => _previewAudio(_audioTrackFile!), icon: const Icon(Icons.headphones), label: const Text('معاينة الصوت الأصلي')),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null || _audioTrackFile == null) ? null : _previewMerge, icon: const Icon(Icons.preview), label: const Text('معاينة الدمج قبل التصدير')),
+                    OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null) ? null : () => _editMergeRange(true), icon: const Icon(Icons.timer), label: Text('توقيت الفيديو: ${_rangeLabel(_videoRange)}')),
+                    OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _audioTrackFile == null) ? null : () => _editMergeRange(false), icon: const Icon(Icons.timer), label: Text('توقيت الصوت: ${_rangeLabel(_audioRange)}')),
+                    TextButton(onPressed: (_isProcessing || _isImporting) ? null : () => setState(() { _videoRange = null; _audioRange = null; }), child: const Text('استخدام الملفات كاملة')),
                     if (_baseVideoFile != null && _audioTrackFile != null) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -546,14 +598,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                         onPressed: (_isProcessing || _isImporting)
                             ? null
                             : () => _runSharedOperation(
-                                  () => FFmpegService.mergeAudioToVideo(
-                                    videoPath: _baseVideoFile!.path,
-                                    audioPath: _audioTrackFile!.path,
-                                    audioVolume: _audioVolume,
-                                    keepOriginalVideoAudio:
-                                        _keepOriginalVideoAudio,
-                                    originalAudioVolume: _originalVideoVolume,
-                                  ),
+                                  _mergeCurrent,
                                   'دمج الصوت مع الفيديو',
                                 ),
                         icon: const Icon(Icons.layers_rounded),
