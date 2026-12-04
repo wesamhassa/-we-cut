@@ -85,6 +85,9 @@ jobs:
       - name: Check subtitle formatting
         run: dart run tests/transcription_check.dart
 
+      - name: Check local draft persistence
+        run: dart run tests/transcript_draft_check.dart
+
       - name: Build release APK
         run: flutter build apk --release
 

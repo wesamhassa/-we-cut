@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import '../services/transcript_draft.dart';
 import 'dart:io';
 import 'timing_editor.dart';
 import '../services/transcription_service.dart';
@@ -25,8 +27,66 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
   bool _dirty = false;
   static const _limit = 2 * 1024 * 1024;
 
+  bool _restoring = true;
+  bool _saving = false;
+  bool _saveFailed = false;
+  bool _pending = false;
+  Timer? _saveTimer;
+  Future<void> _writes = Future.value();
+  Future<File> _draftFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File(dir.path + '/WE_CUT/transcript-draft.json');
+  }
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restore());
+  }
+  Future<void> _restore() async {
+    try {
+      final draft = await TranscriptDraft.load(await _draftFile());
+      if (!mounted || draft == null) return;
+      setState(() {
+        _text.text = draft.text;
+        _format = draft.format;
+        _edited = draft.edited;
+        _result = draft.result;
+        _dirty = false;
+        _status = 'تم استرداد آخر مسودة محلية. اختر التسجيل مجدداً عند الحاجة.';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'تعذر استرداد المسودة المحلية.');
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+  void _scheduleSave() {
+    if (_restoring) return;
+    _pending = true;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), () { unawaited(_saveDraft()); });
+  }
+  Future<void> _saveDraft() {
+    _saveTimer?.cancel();
+    if (!_pending) return _writes;
+    _pending = false;
+    final draft = TranscriptDraft(text:_text.text,format:_format,edited:_edited,result:_result);
+    if (mounted) setState(() => _saving = true);
+    _writes = _writes.then((_) async {
+      try {
+        await draft.save(await _draftFile());
+        if (mounted) setState(() => _saveFailed = false);
+      } catch (_) {
+        if (mounted) setState(() { _saveFailed = true; _pending = true; });
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    });
+    return _writes;
+  }
+
   Future<void> _run(Future<void> Function() action) async {
-    if (_busy) return;
+    if (_busy || _restoring) return;
     setState(() => _busy = true);
     try { await action(); }
     catch (_) { if (mounted) setState(() => _status = 'تعذر إتمام العملية. تحقق من الملف وحاول مجدداً.'); }
@@ -71,6 +131,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       _dirty = false;
       _status = 'تم استيراد النص. راجع التوقيتات قبل المشاركة.';
     });
+    _scheduleSave();
   }
 
   Future<void> _transcribe() async {
@@ -112,6 +173,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       _dirty = true;
       _status = 'اكتمل التفريغ: ${result.segments.length} مقطعاً بتوقيتات. راجع النص قبل المشاركة.';
     });
+    _scheduleSave();
   }
 
   Future<void> _editTimings() async {
@@ -120,6 +182,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     final next = await Navigator.push<TranscriptionResult>(context, MaterialPageRoute(builder: (_) => TimingEditor(result: result, audioPath: _audioPath)));
     if (!mounted || next == null) return;
     setState(() { _result = next; _text.text = next.export(_format); _dirty = true; });
+    _scheduleSave();
   }
 
   Future<void> _selectFormat(String format) async {
@@ -130,6 +193,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       _format = format;
       _dirty = true;
     });
+    _scheduleSave();
   }
 
   Future<void> _share() async {
@@ -146,14 +210,17 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
   }
 
   @override
-  void dispose() { _text.dispose(); super.dispose(); }
+  void dispose() { _saveTimer?.cancel(); _text.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_dirty && !_busy,
+    canPop: !_dirty && !_busy && !_restoring && !_saving && !_pending && !_saveFailed,
     onPopInvokedWithResult: (didPop, result) async {
-      if (didPop || _busy) return;
-      if (await _confirmReplace() && context.mounted) {
+      if (didPop || _busy || _restoring) return;
+      await _saveDraft();
+      if (!context.mounted) return;
+      if (_saveFailed) { setState(() => _status = 'تعذر حفظ المسودة. حاول مجدداً أو شارك النص قبل الخروج.'); return; }
+      if (context.mounted) {
         setState(() => _dirty = false);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (context.mounted) Navigator.of(context).pop();
@@ -162,7 +229,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     },
     child: Scaffold(
       appBar: AppBar(title: const Text('محرر التفريغ العربي')),
-      body: SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+      body: _restoring ? const Center(child:CircularProgressIndicator()) : SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text('حرّر النص محلياً أو حوّل الصوت إلى نص عبر خادم HTTPS تختاره. لا يُرفع أي تسجيل إلا بموافقتك.'),
@@ -178,6 +245,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
           ]),
           const SizedBox(height: 8),
           Text(_status),
+          Text(_saveFailed ? 'تعذر الحفظ المحلي' : _saving || _pending ? 'جاري حفظ المسودة...' : 'حفظ المسودة محلياً مفعّل'),
           const SizedBox(height: 6),
           Text('صيغة الملف: ${_format.toUpperCase()}'),
           if (_result != null && _result!.segments.isNotEmpty && !_edited)
@@ -190,7 +258,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
             controller: _text, enabled: !_busy, expands: true, maxLines: null, minLines: null,
             textAlignVertical: TextAlignVertical.top,
             decoration: const InputDecoration(hintText: 'اكتب أو ألصق النص هنا...'),
-            onChanged: (_) { if (!_dirty || !_edited) setState(() { _dirty = true; _edited = true; }); },
+            onChanged: (_) { setState(() { _dirty = true; _edited = true; }); _scheduleSave(); },
           )),
         ],
       ))),
