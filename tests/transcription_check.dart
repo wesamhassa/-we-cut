@@ -21,5 +21,10 @@ void main() {
   try { TranscriptionResult.fromJson({'text':'نص','segments':[{'start':2,'end':1,'text':'نص'}]}); }
   on FormatException { rejected = true; }
   check(rejected, 'Invalid timing must fail');
+  check(result.shift(500).segments.first.startMs == 625, 'Shift timing');
+  check(result.withSegments([const TranscriptSegment(0,1000,'نص جديد')]).text == 'نص جديد', 'Edited text');
+  rejected = false;
+  try { result.shift(-500); } on FormatException { rejected = true; }
+  check(rejected, 'Reject negative shift');
   print('Transcript serialization checks passed');
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'timing_editor.dart';
 import '../services/transcription_service.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -110,6 +111,14 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     });
   }
 
+  Future<void> _editTimings() async {
+    final result = _result;
+    if (result == null || _edited || result.segments.isEmpty) return;
+    final next = await Navigator.push<TranscriptionResult>(context, MaterialPageRoute(builder: (_) => TimingEditor(result: result)));
+    if (!mounted || next == null) return;
+    setState(() { _result = next; _text.text = next.export(_format); _dirty = true; });
+  }
+
   Future<void> _selectFormat(String format) async {
     final result = _result;
     if (result == null || _edited || result.segments.isEmpty) return;
@@ -170,6 +179,8 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
           Text('صيغة الملف: ${_format.toUpperCase()}'),
           if (_result != null && _result!.segments.isNotEmpty && !_edited)
             Wrap(spacing: 8, children: ['txt', 'srt', 'vtt'].map((f) => ChoiceChip(label: Text(f.toUpperCase()), selected: _format == f, onSelected: _busy ? null : (_) => _selectFormat(f))).toList()),
+          if (_result != null && _result!.segments.isNotEmpty && !_edited)
+            OutlinedButton.icon(onPressed: _busy ? null : _editTimings, icon: const Icon(Icons.timer), label: const Text('تحرير الجمل والتوقيتات')),
           if (_edited && _result != null) const Text('تم تعديل النص؛ التبديل بين الصيغ معطّل للحفاظ على تعديلاتك. أعد التفريغ إذا أردت توقيتات جديدة.'),
           const SizedBox(height: 8),
           Expanded(child: TextField(

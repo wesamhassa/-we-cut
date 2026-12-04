@@ -466,6 +466,12 @@ class FFmpegService {
     final source = File(subtitlePath);
     if (await source.length() > 2 * 1024 * 1024) throw const FormatException('SRT exceeds 2 MB');
     final text = await source.readAsString();
+    if (!RegExp(r'\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}').hasMatch(text)) {
+      throw const FormatException('Invalid SRT timing');
+    }
+    final temporary = await Directory.systemTemp.createTemp('wecut_sub_');
+    try {
+      final safe = await File(p.join(temporary.path, 'captions.srt')).writeAsString(text, flush: true);
       if (!RegExp(r'^/[a-zA-Z0-9_./-]+$').hasMatch(safe.path) ||
           input.contains('"') || input.contains('\\') || input.contains('\n')) {
         throw const FormatException('مسار غير مدعوم');

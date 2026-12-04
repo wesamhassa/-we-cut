@@ -40,6 +40,13 @@ class TranscriptionResult {
     return TranscriptionResult(data['text'] as String, List.unmodifiable(segments));
   }
 
+  TranscriptionResult withSegments(List<TranscriptSegment> items) =>
+      TranscriptionResult.fromJson({'text': items.map((x) => x.text).join(' '),
+        'segments': items.map((x) => {'start': x.startMs / 1000, 'end': x.endMs / 1000, 'text': x.text}).toList()});
+
+  TranscriptionResult shift(int milliseconds) => withSegments(segments.map((x) =>
+      TranscriptSegment(x.startMs + milliseconds, x.endMs + milliseconds, x.text)).toList());
+
   static String timestamp(int ms, bool vtt) {
     String pad(int n, int width) => n.toString().padLeft(width, '0');
     return '${pad(ms ~/ 3600000, 2)}:${pad(ms ~/ 60000 % 60, 2)}:${pad(ms ~/ 1000 % 60, 2)}${vtt ? "." : ","}${pad(ms % 1000, 3)}';
