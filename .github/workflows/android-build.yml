@@ -82,6 +82,9 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
 
+      - name: Check subtitle formatting
+        run: dart run tests/transcription_check.dart
+
       - name: Build release APK
         run: flutter build apk --release
 

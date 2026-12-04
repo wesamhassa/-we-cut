@@ -1,10 +1,73 @@
 import 'dart:convert';
 import 'dart:io';
 
+class TranscriptSegment {
+  const TranscriptSegment(this.startMs, this.endMs, this.text);
+  final int startMs, endMs;
+  final String text;
+}
+
+class TranscriptionResult {
+  const TranscriptionResult(this.text, this.segments);
+  final String text;
+  final List<TranscriptSegment> segments;
+
+  factory TranscriptionResult.fromJson(dynamic data) {
+    if (data is! Map || data['text'] is! String ||
+        (data['text'] as String).trim().isEmpty) {
+      throw const FormatException('Invalid transcription');
+    }
+    final raw = data['segments'];
+    final segments = <TranscriptSegment>[];
+    if (raw != null) {
+      if (raw is! List) throw const FormatException('Invalid segments');
+      var previousStart = -1;
+      for (final item in raw) {
+        if (item is! Map || item['start'] is! num || item['end'] is! num ||
+            item['text'] is! String) throw const FormatException('Invalid segment');
+        final start = item['start'] as num, end = item['end'] as num;
+        final text = (item['text'] as String).trim();
+        if (!start.isFinite || !end.isFinite || start < 0 ||
+            end <= start || end > 86400 || text.isEmpty) {
+          throw const FormatException('Invalid segment timing');
+        }
+        final a = (start * 1000).round(), b = (end * 1000).round();
+        if (b <= a || a < previousStart) throw const FormatException('Invalid segment order');
+        previousStart = a;
+        segments.add(TranscriptSegment(a, b, text));
+      }
+    }
+    return TranscriptionResult(data['text'] as String, List.unmodifiable(segments));
+  }
+
+  static String timestamp(int ms, bool vtt) {
+    String pad(int n, int width) => n.toString().padLeft(width, '0');
+    return '${pad(ms ~/ 3600000, 2)}:${pad(ms ~/ 60000 % 60, 2)}:${pad(ms ~/ 1000 % 60, 2)}${vtt ? "." : ","}${pad(ms % 1000, 3)}';
+  }
+
+  String export(String format) {
+    if (format == 'txt') return text;
+    if (format != 'srt' && format != 'vtt') throw const FormatException('Invalid format');
+    if (segments.isEmpty) throw const FormatException('No timings');
+    final vtt = format == 'vtt';
+    final output = StringBuffer(vtt ? 'WEBVTT\n\n' : '');
+    for (var i = 0; i < segments.length; i++) {
+      final segment = segments[i];
+      if (!vtt) output.writeln(i + 1);
+      output.writeln('${timestamp(segment.startMs, vtt)} --> ${timestamp(segment.endMs, vtt)}');
+      var cue = segment.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (vtt) cue = cue.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+      output.writeln(cue);
+      output.writeln();
+    }
+    return output.toString();
+  }
+}
+
 class TranscriptionService {
   static const maxAudioBytes = 100 * 1024 * 1024;
   static const maxResponseBytes = 2 * 1024 * 1024;
-  static Future<String> transcribe({
+  static Future<TranscriptionResult> transcribe({
     required String endpoint, required String token, required File file,
     required void Function(double) onProgress,
   }) async {
@@ -37,8 +100,7 @@ class TranscriptionService {
         bytes.addAll(chunk);
       }
       final data = jsonDecode(utf8.decode(bytes));
-      if (data is! Map || data['text'] is! String || (data['text'] as String).trim().isEmpty) throw const FormatException('Invalid transcription');
-      return data['text'] as String;
+      return TranscriptionResult.fromJson(data);
     } finally { client.close(force: true); }
   }
 }

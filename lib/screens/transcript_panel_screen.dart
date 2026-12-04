@@ -16,6 +16,8 @@ class TranscriptPanelScreen extends StatefulWidget {
 class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
   final _text = TextEditingController();
   String _format = 'txt';
+  TranscriptionResult? _result;
+  bool _edited = false;
   String _status = 'يمكنك كتابة النص أو استيراد ملف تفريغ.';
   bool _busy = false;
   bool _dirty = false;
@@ -60,6 +62,8 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     if (!mounted) return;
     setState(() {
       _text.text = value;
+      _result = null;
+      _edited = false;
       _format = ['txt','srt','vtt'].contains(format) ? format : 'txt';
       _dirty = false;
       _status = 'تم استيراد النص. راجع التوقيتات قبل المشاركة.';
@@ -97,10 +101,22 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     );
     if (!mounted) return;
     setState(() {
-      _text.text = result;
+      _result = result;
+      _edited = false;
+      _text.text = result.text;
       _format = 'txt';
       _dirty = true;
-      _status = 'اكتمل التفريغ. راجع النص قبل المشاركة.';
+      _status = 'اكتمل التفريغ: ${result.segments.length} مقطعاً بتوقيتات. راجع النص قبل المشاركة.';
+    });
+  }
+
+  Future<void> _selectFormat(String format) async {
+    final result = _result;
+    if (result == null || _edited || result.segments.isEmpty) return;
+    setState(() {
+      _text.text = result.export(format);
+      _format = format;
+      _dirty = true;
     });
   }
 
@@ -152,12 +168,15 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
           Text(_status),
           const SizedBox(height: 6),
           Text('صيغة الملف: ${_format.toUpperCase()}'),
+          if (_result != null && _result!.segments.isNotEmpty && !_edited)
+            Wrap(spacing: 8, children: ['txt', 'srt', 'vtt'].map((f) => ChoiceChip(label: Text(f.toUpperCase()), selected: _format == f, onSelected: _busy ? null : (_) => _selectFormat(f))).toList()),
+          if (_edited && _result != null) const Text('تم تعديل النص؛ التبديل بين الصيغ معطّل للحفاظ على تعديلاتك. أعد التفريغ إذا أردت توقيتات جديدة.'),
           const SizedBox(height: 8),
           Expanded(child: TextField(
             controller: _text, enabled: !_busy, expands: true, maxLines: null, minLines: null,
             textAlignVertical: TextAlignVertical.top,
             decoration: const InputDecoration(hintText: 'اكتب أو ألصق النص هنا...'),
-            onChanged: (_) { if (!_dirty) setState(() => _dirty = true); },
+            onChanged: (_) { if (!_dirty || !_edited) setState(() { _dirty = true; _edited = true; }); },
           )),
         ],
       ))),
