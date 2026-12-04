@@ -91,6 +91,9 @@ jobs:
       - name: Check waveform peak extraction
         run: dart run tests/waveform_check.dart
 
+      - name: Check project library
+        run: dart run tests/transcript_library_check.dart
+
       - name: Build release APK
         run: flutter build apk --release
 

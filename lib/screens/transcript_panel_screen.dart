@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import '../services/transcript_draft.dart';
+import '../services/transcript_library.dart';
 import 'dart:io';
 import 'timing_editor.dart';
 import '../services/transcription_service.dart';
@@ -196,6 +197,49 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     _scheduleSave();
   }
 
+  Future<TranscriptLibrary> _library() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return TranscriptLibrary(Directory(dir.path + '/WE_CUT/transcript-projects'));
+  }
+  Future<void> _saveProject() async {
+    if (_text.text.trim().isEmpty) return;
+    String name = '';
+    final ok = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('حفظ مشروع باسم'),
+      content:TextField(maxLength:120,decoration:const InputDecoration(labelText:'اسم الخطبة أو المشروع'),onChanged:(v)=>name=v),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('حفظ'))],
+    ));
+    if (!mounted || ok != true) return;
+    await (await _library()).save(name,TranscriptDraft(text:_text.text,format:_format,edited:_edited,result:_result));
+    if (mounted) setState(()=>_status='تم حفظ نسخة مستقلة من المشروع.');
+  }
+  Future<void> _openProject() async {
+    final items = await (await _library()).list();
+    if (!mounted) return;
+    final selected = await showDialog<SavedTranscript>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('مكتبة المشاريع'),
+      content:SizedBox(width:340,height:300,child:items.isEmpty?const Center(child:Text('لا توجد مشاريع محفوظة')):ListView.builder(itemCount:items.length,itemBuilder:(_,i)=>ListTile(
+        title:Text(items[i].name),subtitle:Text(items[i].draft.format.toUpperCase()),onTap:()=>Navigator.pop(ctx,items[i])))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إغلاق'))],
+    ));
+    if (!mounted || selected == null) return;
+    if (_text.text.trim().isNotEmpty) {
+      final ok = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('فتح المشروع واستبدال المسودة الحالية؟'),
+        content:const Text('احفظ المسودة الحالية كمشروع مستقل إذا أردت الرجوع إليها.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('فتح'))],
+      ));
+      if (!mounted || ok != true) return;
+    }
+    final draft = selected.draft;
+    setState(() {
+      _text.text=draft.text; _format=draft.format; _edited=draft.edited;
+      _result=draft.result; _audioPath=null; _dirty=true;
+      _status='تم فتح المشروع. اختر التسجيل للمعاينة عند الحاجة.';
+    });
+    _scheduleSave();
+  }
+
   Future<void> _share() async {
     final value = _text.text;
     if (value.trim().isEmpty || utf8.encode(value).length > _limit) {
@@ -228,7 +272,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       }
     },
     child: Scaffold(
-      appBar: AppBar(title: const Text('محرر التفريغ العربي')),
+      appBar: AppBar(title: const Text('محرر التفريغ العربي'), actions:[IconButton(tooltip:'حفظ مشروع باسم',onPressed:_busy||_restoring?null:()=>_run(_saveProject),icon:const Icon(Icons.save)),IconButton(tooltip:'مكتبة المشاريع',onPressed:_busy||_restoring?null:()=>_run(_openProject),icon:const Icon(Icons.folder_special))]),
       body: _restoring ? const Center(child:CircularProgressIndicator()) : SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

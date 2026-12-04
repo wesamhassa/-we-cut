@@ -134,7 +134,7 @@ class _TimingEditorState extends State<TimingEditor> {
             _clearLoop();
             if (constraints.maxWidth > 0) _seek((details.localPosition.dx / constraints.maxWidth * total).round());
           }, child: SizedBox(width: double.infinity, height: 48,
-            child: CustomPaint(painter: _WavePainter(_peaks, total > 0 ? ms / total : 0)))),
+            child: CustomPaint(painter: _WavePainter(_peaks, total > 0 ? ms / total : 0))))),
         if (!_waveLoading && _peaks.isEmpty) const Text('الموجة غير متاحة لهذا التسجيل', style:TextStyle(fontSize:11)),
         if (_loop != null) TextButton.icon(onPressed:_clearLoop,icon:const Icon(Icons.repeat),label:const Text('إيقاف تكرار الجملة')),
         Slider(value: ms.toDouble(), max: total > 0 ? total.toDouble() : 1.0,
@@ -219,7 +219,7 @@ class _TimingEditorState extends State<TimingEditor> {
       final items=result.segments.toList();
       items[i]=TranscriptSegment((a*1000).round(),(b*1000).round(),text.trim());
       final next=result.withSegments(items);
-      setState(()=>result=next);
+      _apply(next);
     } on FormatException { error(); }
   }
   @override
