@@ -1,0 +1,115 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'video_panel_screen.dart';
+import 'audio_panel_screen.dart';
+import '../services/ffmpeg_service.dart';
+
+class LinkDownloadScreen extends StatefulWidget {
+  const LinkDownloadScreen({super.key});
+  @override
+  State<LinkDownloadScreen> createState() => _LinkDownloadScreenState();
+}
+class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
+  final _url = TextEditingController();
+  HttpClient? _client;
+  bool _busy = false, _cancelled = false;
+  double? _progress;
+  File? _file;
+  String _message = '';
+  static const _limit = 2 * 1024 * 1024 * 1024;
+  @override
+  void dispose() {
+    _cancelled = true;
+    _client?.close(force: true);
+    _url.dispose();
+    super.dispose();
+  }
+  Future<void> _download() async {
+    if (_busy) return;
+    final uri = Uri.tryParse(_url.text.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      setState(() => _message = 'أدخل رابط HTTPS مباشر للفيديو');
+      return;
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    setState(() { _client = client; _busy = true; _cancelled = false; _progress = null; _message = ''; _file = null; });
+    File? partial;
+    IOSink? sink;
+    try {
+      final request = await client.getUrl(uri);
+      final response = await request.close().timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
+      const extensions = {'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/x-matroska':'mkv','video/x-msvideo':'avi','video/3gpp':'3gp'};
+      final ext = extensions[response.headers.contentType?.mimeType];
+      if (ext == null) throw const FormatException('الرابط ليس ملف فيديو مباشرًا مدعومًا');
+      final total = response.contentLength;
+      if (total > _limit) throw const FormatException('الحد الأقصى 2 GB');
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = await Directory('${docs.path}/WE_CUT/downloads').create(recursive: true);
+      final target = File('${dir.path}/video_${DateTime.now().microsecondsSinceEpoch}.$ext');
+      partial = File('${target.path}.part');
+      sink = partial.openWrite();
+      int received = 0;
+      await for (final chunk in response.timeout(const Duration(seconds: 45))) {
+        if (_cancelled) throw const HttpException('تم الإلغاء');
+        received += chunk.length;
+        if (received > _limit) throw const FormatException('الحد الأقصى 2 GB');
+        sink.add(chunk);
+        await sink.flush();
+        if (mounted) setState(() => _progress = total > 0 ? (received / total).clamp(0.0, 1.0).toDouble() : null);
+      }
+      await sink.close();
+      sink = null;
+      if (_cancelled || received == 0 || (total > 0 && total != received)) throw const HttpException('التحميل غير مكتمل');
+      final saved = await partial.rename(target.path);
+      partial = null;
+      if (mounted) setState(() { _file = saved; _message = 'تم التحميل'; });
+    } catch (e) {
+      if (mounted) setState(() => _message = _cancelled ? 'تم إلغاء التحميل' : 'تعذر التحميل: $e');
+    } finally {
+      try { await sink?.close(); } catch (_) {}
+      try { await partial?.delete(); } catch (_) {}
+      client.close(force: true);
+      _client = null;
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+  Future<void> _extract() async {
+    final file = _file;
+    if (file == null || _busy) return;
+    setState(() { _busy = true; _message = 'جار استخراج الصوت'; });
+    try {
+      final audio = await FFmpegService.convertFormat(input: file.path, targetExt: 'mp3');
+      if (mounted) await Navigator.push(context, MaterialPageRoute(builder: (_) => AudioPanelScreen(sharedPath: audio.path)));
+    } catch (e) {
+      if (mounted) setState(() => _message = 'تعذر استخراج الصوت: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('تحميل فيديو من رابط')),
+    body: ListView(padding: const EdgeInsets.all(20), children: [
+      const Text('استخدم رابط HTTPS مباشر لملف فيديو لديك إذن بتنزيله.'),
+      const SizedBox(height: 16),
+      TextField(controller: _url, enabled: !_busy, keyboardType: TextInputType.url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الفيديو', border: OutlineInputBorder())),
+      TextButton.icon(onPressed: _busy ? null : () async { final data = await Clipboard.getData(Clipboard.kTextPlain); if (mounted) _url.text = data?.text ?? ''; }, icon: const Icon(Icons.content_paste), label: const Text('لصق الرابط')),
+      FilledButton.icon(onPressed: _busy ? null : _download, icon: const Icon(Icons.download), label: const Text('تحميل بالجودة الأصلية')),
+      if (_busy) ...[
+        LinearProgressIndicator(value: _progress),
+        if (_progress != null) Text('${(_progress! * 100).round()}%'),
+        if (_client != null) OutlinedButton(onPressed: () { _cancelled = true; _client?.close(force: true); }, child: const Text('إلغاء التحميل')),
+      ],
+      Text(_message),
+      if (_file != null && !_busy) ...[
+        FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VideoPanelScreen(sharedPath: _file!.path))), icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة وتحرير الفيديو')),
+        OutlinedButton.icon(onPressed: _extract, icon: const Icon(Icons.audio_file), label: const Text('استخراج MP3 وتحريره')),
+        OutlinedButton.icon(onPressed: () => Share.shareXFiles([XFile(_file!.path)]), icon: const Icon(Icons.share), label: const Text('مشاركة أو حفظ الفيديو')),
+      ],
+    ]),
+  );
+}
