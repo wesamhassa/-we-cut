@@ -4,6 +4,7 @@ import '../services/transcript_draft.dart';
 import '../services/transcript_library.dart';
 import 'dart:io';
 import 'timing_editor.dart';
+import 'video_panel_screen.dart';
 import '../services/transcription_service.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -293,6 +294,27 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     _scheduleSave();
   }
 
+  Future<void> _sendToVideo() async {
+    final result = _result;
+    final String value;
+    if (_format == 'srt') {
+      value = _text.text;
+    } else if (!_edited && result != null && result.segments.isNotEmpty) {
+      value = result.export('srt');
+    } else {
+      setState(() => _status = 'يلزم نص SRT أو تفريغ بتوقيتات لإرساله إلى الفيديو.');
+      return;
+    }
+    if (value.trim().isEmpty || utf8.encode(value).length > _limit) return;
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory(docs.path + '/WE_CUT/subtitles');
+    await dir.create(recursive:true);
+    final file = await File(dir.path + '/transfer-' + DateTime.now().microsecondsSinceEpoch.toString() + '.srt').writeAsString(value,flush:true);
+    await _saveDraft();
+    if (!mounted) return;
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>VideoPanelScreen(initialSubtitlePath:file.path)));
+  }
+
   Future<void> _share() async {
     final value = _text.text;
     if (value.trim().isEmpty || utf8.encode(value).length > _limit) {
@@ -338,6 +360,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
               await Clipboard.setData(ClipboardData(text: _text.text));
               if (mounted) setState(() => _status = 'تم نسخ النص.');
             }), icon: const Icon(Icons.copy), label: const Text('نسخ')),
+            OutlinedButton.icon(onPressed: _busy || !(_format == 'srt' || (!_edited && (_result?.segments.isNotEmpty ?? false))) ? null : () => _run(_sendToVideo), icon: const Icon(Icons.movie), label: const Text('إرسال الترجمة للفيديو')),
             OutlinedButton.icon(onPressed: _busy ? null : () => _run(_share), icon: const Icon(Icons.share), label: const Text('مشاركة ملف')),
           ]),
           const SizedBox(height: 8),

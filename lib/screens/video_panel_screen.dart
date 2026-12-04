@@ -11,9 +11,11 @@ import 'package:video_player/video_player.dart';
 import '../services/ffmpeg_service.dart';
 import '../services/media_import_service.dart';
 import '../services/export_destination_service.dart';
+import '../services/transcript_library.dart';
 
 class VideoPanelScreen extends StatefulWidget {
-  const VideoPanelScreen({super.key, this.sharedPath});
+  const VideoPanelScreen({super.key, this.sharedPath, this.initialSubtitlePath});
+  final String? initialSubtitlePath;
   final String? sharedPath;
 
   @override
@@ -66,6 +68,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
   @override
   void initState() {
     super.initState();
+    _subtitlePath = widget.initialSubtitlePath;
     if (widget.sharedPath != null) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _importVideo(sharedPath: widget.sharedPath); });
   }
 
@@ -145,7 +148,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       setState(() {
         _importedVideoFile = destination;
         _processedOutputFile = null;
-        _subtitlePath = null;
+        if (_subtitlePath == null) _subtitlePath = widget.initialSubtitlePath;
         _originalFileName = picked.name;
         _statusMessage = 'تم استيراد الفيديو وتجهيزه للتحرير بنجاح.';
         _isError = false;
@@ -923,6 +926,29 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     );
   }
 
+  Future<void> _pickProjectSubtitles() async {
+    if (_isProcessing || _isImporting) return;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final library = TranscriptLibrary(Directory(p.join(docs.path,'WE_CUT','transcript-projects')));
+      final items = (await library.list()).where((item) =>
+        item.draft.format == 'srt' && item.draft.text.trim().isNotEmpty ||
+        !item.draft.edited && (item.draft.result?.segments.isNotEmpty ?? false)).toList();
+      if (!mounted) return;
+      final item = await showDialog<SavedTranscript>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('اختيار ترجمة من مشروع'),
+        content:SizedBox(width:340,height:300,child:items.isEmpty?const Center(child:Text('لا توجد مشاريع بتوقيتات SRT')):ListView.builder(itemCount:items.length,itemBuilder:(_,i)=>ListTile(title:Text(items[i].name),onTap:()=>Navigator.pop(ctx,items[i])))),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء'))],
+      ));
+      if (!mounted || item == null) return;
+      final draft = item.draft;
+      final text = draft.format == 'srt' ? draft.text : draft.result!.export('srt');
+      final folder = await _getWorkspace('subtitles');
+      final file = await File(p.join(folder.path,'project_'+DateTime.now().microsecondsSinceEpoch.toString()+'.srt')).writeAsString(text,flush:true);
+      if (mounted) setState(() { _subtitlePath=file.path; _statusMessage='تم ربط ترجمة المشروع. تأكد من تطابقها مع توقيت الفيديو.'; _isError=false; });
+    } catch (_) { if (mounted) _showError('تعذر تحميل ترجمة المشروع.'); }
+  }
+
   Future<void> _pickSubtitles() async {
     try {
       final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['srt'], allowMultiple: false);
@@ -970,6 +996,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         const Text('استورد ملف SRT مطابقاً لتوقيت الفيديو الحالي. المعاينة تعرض أول 10 ثوانٍ.'),
         OutlinedButton.icon(onPressed: _isProcessing ? null : _pickSubtitles,
           icon: const Icon(Icons.folder_open), label: Text(_subtitlePath == null ? 'استيراد SRT' : p.basename(_subtitlePath!))),
+        OutlinedButton.icon(onPressed: _isProcessing || _isImporting ? null : _pickProjectSubtitles, icon: const Icon(Icons.folder_special), label: const Text('اختيار ترجمة من مكتبة المشاريع')),
         DropdownButton<String>(value: _subtitleFont, isExpanded: true,
           items: const [DropdownMenuItem(value:'Noto Naskh Arabic',child:Text('نسخ عربي (Noto)')),DropdownMenuItem(value:'Roboto',child:Text('خط النظام (Roboto)'))],
           onChanged: _isProcessing ? null : (v) {if(v != null) setState(() => _subtitleFont = v);}),
