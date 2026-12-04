@@ -210,18 +210,71 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('حفظ'))],
     ));
     if (!mounted || ok != true) return;
-    await (await _library()).save(name,TranscriptDraft(text:_text.text,format:_format,edited:_edited,result:_result));
+    final audio = _audioPath;
+    bool include = false;
+    if (audio != null && await File(audio).exists() && mounted) {
+      include = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('حفظ التسجيل الأصلي؟'),
+        content:const Text('سيتم نسخ التسجيل إلى مساحة التطبيق المحلية، وقد يستهلك حتى 100 ميجابايت إضافية.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('النص فقط')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('حفظ التسجيل'))],
+      )) ?? false;
+    }
+    if (!mounted) return;
+    await (await _library()).save(name,TranscriptDraft(text:_text.text,format:_format,edited:_edited,result:_result),audioPath:include?audio:null);
     if (mounted) setState(()=>_status='تم حفظ نسخة مستقلة من المشروع.');
   }
   Future<void> _openProject() async {
-    final items = await (await _library()).list();
+    final library = await _library();
+    var items = await library.list();
     if (!mounted) return;
-    final selected = await showDialog<SavedTranscript>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('مكتبة المشاريع'),
-      content:SizedBox(width:340,height:300,child:items.isEmpty?const Center(child:Text('لا توجد مشاريع محفوظة')):ListView.builder(itemCount:items.length,itemBuilder:(_,i)=>ListTile(
-        title:Text(items[i].name),subtitle:Text(items[i].draft.format.toUpperCase()),onTap:()=>Navigator.pop(ctx,items[i])))),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إغلاق'))],
-    ));
+    String query = '';
+    bool working = false;
+    final selected = await showDialog<SavedTranscript>(context:context,builder:(ctx)=>StatefulBuilder(builder:(dialog,refresh){
+      final shown = items.where((x)=>x.name.toLowerCase().contains(query.toLowerCase())).toList();
+      Future<void> action(Future<void> Function() task) async {
+        if (working) return;
+        refresh(()=>working=true);
+        try { await task(); items=await library.list(); }
+        catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر تنفيذ عملية المشروع'))); }
+        finally { if (dialog.mounted) refresh(()=>working=false); }
+      }
+      return AlertDialog(
+        title:const Text('مكتبة المشاريع'),
+        content:SizedBox(width:340,height:360,child:Column(children:[
+          TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'بحث باسم المشروع'),onChanged:(v)=>refresh(()=>query=v)),
+          if(working) const LinearProgressIndicator(),
+          Expanded(child:shown.isEmpty?const Center(child:Text('لا توجد مشاريع مطابقة')):ListView.builder(itemCount:shown.length,itemBuilder:(_,i){
+            final item=shown[i];
+            return ListTile(title:Text(item.name),subtitle:Text(item.draft.format.toUpperCase()+(item.audioPath==null?'':' • تسجيل محفوظ')),
+              onTap:working?null:()=>Navigator.pop(ctx,item),
+              trailing:PopupMenuButton<String>(enabled:!working,onSelected:(choice)=>action(() async {
+                if(choice=='rename') {
+                  String name=item.name;
+                  final ok=await showDialog<bool>(context:dialog,builder:(d)=>AlertDialog(title:const Text('إعادة التسمية'),content:TextFormField(initialValue:name,maxLength:120,onChanged:(v)=>name=v),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('حفظ'))]));
+                  if(ok==true) await library.rename(item,name);
+                } else if(choice=='delete') {
+                  final ok=await showDialog<bool>(context:dialog,builder:(d)=>AlertDialog(title:const Text('حذف المشروع المحفوظ؟'),content:Text(item.name),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('حذف'))]));
+                  if(ok==true) await library.remove(item);
+                } else if(choice=='backup') {
+                  final file=await library.backup(item,await getTemporaryDirectory());
+                  await Share.shareXFiles([XFile(file.path)],subject:'WE CUT project backup');
+                }
+              }),itemBuilder:(_)=>const [
+                PopupMenuItem(value:'rename',child:Text('إعادة التسمية')),
+                PopupMenuItem(value:'backup',child:Text('نسخة احتياطية للنص والتوقيتات')),
+                PopupMenuItem(value:'delete',child:Text('حذف')),
+              ]));
+          })),
+        ])),
+        actions:[
+          TextButton(onPressed:working?null:()=>action(() async {
+            final picked=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['json'],allowMultiple:false);
+            if(picked!=null && picked.files.single.path!=null) await library.restore(File(picked.files.single.path!));
+          }),child:const Text('استيراد نسخة')),
+          TextButton(onPressed:working?null:()=>Navigator.pop(ctx),child:const Text('إغلاق')),
+        ],
+      );
+    }));
     if (!mounted || selected == null) return;
     if (_text.text.trim().isNotEmpty) {
       final ok = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
@@ -234,7 +287,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     final draft = selected.draft;
     setState(() {
       _text.text=draft.text; _format=draft.format; _edited=draft.edited;
-      _result=draft.result; _audioPath=null; _dirty=true;
+      _result=draft.result; _audioPath=selected.audioPath; _dirty=true;
       _status='تم فتح المشروع. اختر التسجيل للمعاينة عند الحاجة.';
     });
     _scheduleSave();
