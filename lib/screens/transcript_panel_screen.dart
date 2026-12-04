@@ -1,0 +1,126 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+class TranscriptPanelScreen extends StatefulWidget {
+  const TranscriptPanelScreen({super.key});
+  @override
+  State<TranscriptPanelScreen> createState() => _TranscriptPanelScreenState();
+}
+
+class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
+  final _text = TextEditingController();
+  String _format = 'txt';
+  String _status = 'يمكنك كتابة النص أو استيراد ملف تفريغ.';
+  bool _busy = false;
+  bool _dirty = false;
+  static const _limit = 2 * 1024 * 1024;
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try { await action(); }
+    catch (_) { if (mounted) setState(() => _status = 'تعذر إتمام العملية. تحقق من الملف وحاول مجدداً.'); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<bool> _confirmReplace() async {
+    if (!_dirty || _text.text.trim().isEmpty) return true;
+    return await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('استبدال النص الحالي؟'),
+      content: const Text('احفظ أو شارك تعديلاتك قبل استيراد نص آخر.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('استبدال')),
+      ],
+    )) ?? false;
+  }
+
+  Future<void> _import() async {
+    if (!await _confirmReplace() || !mounted) return;
+    final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['txt', 'srt', 'vtt'], allowMultiple: false);
+    if (picked == null || !mounted) return;
+    final entry = picked.files.single;
+    final path = entry.path;
+    if (path == null || entry.size > _limit) {
+      setState(() => _status = 'اختر ملف نص UTF-8 لا يتجاوز 2 ميجابايت.');
+      return;
+    }
+    final file = File(path);
+    if (await file.length() > _limit) throw const FormatException('size');
+    final bytes = await file.readAsBytes();
+    if (bytes.length > _limit) throw const FormatException('size');
+    final value = utf8.decode(bytes).replaceFirst(RegExp(r'^\uFEFF'), '');
+    final format = (entry.extension ?? 'txt').toLowerCase();
+    if (!mounted) return;
+    setState(() {
+      _text.text = value;
+      _format = ['txt','srt','vtt'].contains(format) ? format : 'txt';
+      _dirty = false;
+      _status = 'تم استيراد النص. راجع التوقيتات قبل المشاركة.';
+    });
+  }
+
+  Future<void> _share() async {
+    final value = _text.text;
+    if (value.trim().isEmpty || utf8.encode(value).length > _limit) {
+      setState(() => _status = 'أدخل نصاً غير فارغ لا يتجاوز 2 ميجابايت.');
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/we-cut-transcript-${DateTime.now().millisecondsSinceEpoch}.$_format');
+    await file.writeAsString(value, flush: true);
+    await Share.shareXFiles([XFile(file.path)], subject: 'WE CUT - تفريغ');
+    if (mounted) setState(() => _status = 'تم فتح نافذة المشاركة.');
+  }
+
+  @override
+  void dispose() { _text.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_dirty && !_busy,
+    onPopInvokedWithResult: (didPop, result) async {
+      if (didPop || _busy) return;
+      if (await _confirmReplace() && context.mounted) {
+        setState(() => _dirty = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) Navigator.of(context).pop();
+        });
+      }
+    },
+    child: Scaffold(
+      appBar: AppBar(title: const Text('محرر التفريغ العربي')),
+      body: SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('مراجعة نصوص التفريغ محلياً. لا يرسل هذا المحرر التسجيلات إلى الإنترنت ولا يحول الصوت إلى نص تلقائياً.'),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(onPressed: _busy ? null : () => _run(_import), icon: const Icon(Icons.folder_open), label: const Text('استيراد')),
+            OutlinedButton.icon(onPressed: _busy ? null : () => _run(() async {
+              await Clipboard.setData(ClipboardData(text: _text.text));
+              if (mounted) setState(() => _status = 'تم نسخ النص.');
+            }), icon: const Icon(Icons.copy), label: const Text('نسخ')),
+            OutlinedButton.icon(onPressed: _busy ? null : () => _run(_share), icon: const Icon(Icons.share), label: const Text('مشاركة ملف')),
+          ]),
+          const SizedBox(height: 8),
+          Text(_status),
+          const SizedBox(height: 6),
+          Text('صيغة الملف: ${_format.toUpperCase()}'),
+          const SizedBox(height: 8),
+          Expanded(child: TextField(
+            controller: _text, enabled: !_busy, expands: true, maxLines: null, minLines: null,
+            textAlignVertical: TextAlignVertical.top,
+            decoration: const InputDecoration(hintText: 'اكتب أو ألصق النص هنا...'),
+            onChanged: (_) { if (!_dirty) setState(() => _dirty = true); },
+          )),
+        ],
+      ))),
+    ),
+  );
+}
