@@ -450,6 +450,172 @@ class FFmpegService {
     return _execute(cmd, out);
   }
 
+  /// Burn a locally selected SRT into a new video. The original is preserved.
+  static Future<File> burnSubtitles({
+    required String input, required String subtitlePath,
+    required int fontSize, required String font, required String color,
+    required int alignment, bool preview = false,
+  }) async {
+    await _validateInputFile(input);
+    await _validateInputFile(subtitlePath);
+    if (!['Noto Naskh Arabic', 'Roboto'].contains(font) ||
+        !['white', 'yellow', 'cyan'].contains(color) ||
+        ![2, 5, 8].contains(alignment) || fontSize < 12 || fontSize > 48) {
+      throw const FormatException('Invalid subtitle style');
+    }
+    final source = File(subtitlePath);
+    if (await source.length() > 2 * 1024 * 1024) throw const FormatException('SRT exceeds 2 MB');
+    final text = await source.readAsString();
+    if (!RegExp(r'\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}').hasMatch(text)) {
+      throw const FormatException('ملف SRT لا يحتوي على توقيتات صالحة');
+    }
+    final temporary = await Directory.systemTemp.createTemp('wecut_sub_');
+    try {
+      final safe = await File(p.join(temporary.path, 'captions.srt')).writeAsString(text, flush: true);
+      // App-created path only; do not interpolate user-selected subtitle paths into filter expressions.
+      if (!RegExp(r'^/[a-zA-Z0-9_./-]+
+    required String input,
+    required String text,
+    Color textColor = Colors.white,
+    double fontSize = 44,
+    bool bottomPosition = true,
+  }) async {
+    await _validateInputFile(input);
+
+    final cleanText = text.trim();
+    if (cleanText.isEmpty) {
+      throw Exception('يرجى إدخال نص صالح لإضافته على الفيديو.');
+    }
+
+    final overlayPng = await _renderArabicTextOverlayPng(
+      text: cleanText,
+      textColor: textColor,
+      fontSize: fontSize,
+    );
+
+    try {
+      final out = await _buildOutputPath('text_video', 'mp4', folder: 'exports');
+      final yPos = bottomPosition ? 'H-h-60' : '(H-h)/2';
+
+      final cmd =
+          '-y -i "$input" -i "${overlayPng.path}" '
+          '-filter_complex "[1:v][0:v]scale2ref=w=iw*0.86:h=-1[ovr][base];'
+          '[base][ovr]overlay=(W-w)/2:$yPos" '
+          '-c:v libx264 -preset veryfast -crf 23 -c:a copy '
+          '-movflags +faststart "$out"';
+
+      return _execute(cmd, out);
+    } finally {
+      if (await overlayPng.exists()) {
+        await overlayPng.delete();
+      }
+    }
+  }
+
+  static Future<File> _renderArabicTextOverlayPng({
+    required String text,
+    required Color textColor,
+    required double fontSize,
+  }) async {
+    const double canvasWidth = 1080;
+    const double padding = 32;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+
+    final style = GoogleFonts.amiri(
+      color: textColor,
+      fontSize: fontSize,
+      fontWeight: FontWeight.bold,
+      height: 1.6,
+      shadows: const [
+        Shadow(blurRadius: 8, color: Colors.black87, offset: Offset(2, 2)),
+      ],
+    );
+
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.rtl,
+      textAlign: TextAlign.center,
+    );
+
+    painter.layout(maxWidth: canvasWidth - (padding * 2));
+    final double canvasHeight = painter.height + (padding * 2);
+
+    final bgPaint = Paint()..color = const Color.fromRGBO(0, 0, 0, 0.45);
+    final roundedRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, 0, canvasWidth, canvasHeight),
+      const Radius.circular(24),
+    );
+    canvas.drawRRect(roundedRect, bgPaint);
+
+    painter.paint(
+      canvas,
+      Offset((canvasWidth - painter.width) / 2, padding),
+    );
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(
+      canvasWidth.toInt(),
+      canvasHeight.toInt(),
+    );
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+    if (byteData == null) {
+      throw Exception('تعذر إنشاء صورة النص العربي.');
+    }
+
+    // Keep the overlay in the app's persistent workspace rather than cache.
+    // Android may clear cache files while media processing is running.
+    final docsDir = await getApplicationDocumentsDirectory();
+    final overlayDir = Directory(p.join(docsDir.path, 'WE_CUT', 'overlays'));
+    if (!await overlayDir.exists()) {
+      await overlayDir.create(recursive: true);
+    }
+
+    final pngFile = File(
+      p.join(
+        overlayDir.path,
+        'ar_overlay_${DateTime.now().microsecondsSinceEpoch}.png',
+      ),
+    );
+    await pngFile.writeAsBytes(
+      byteData.buffer.asUint8List(),
+      flush: true,
+    );
+
+    if (!await pngFile.exists() || await pngFile.length() == 0) {
+      throw Exception('تعذر حفظ صورة النص العربي في مساحة عمل التطبيق.');
+    }
+    return pngFile;
+  }
+
+  static String _formatTimestamp(Duration duration) {
+    final hours = duration.inHours.toString().padLeft(2, '0');
+    final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final millis = duration.inMilliseconds.remainder(1000).toString().padLeft(3, '0');
+    return '$hours:$minutes:$seconds.$millis';
+  }
+}
+).hasMatch(safe.path) ||
+          input.contains('"') || input.contains('\\') || input.contains('\n')) {
+        throw const FormatException('مسار غير مدعوم');
+      }
+      final primary = {'white':'&H00FFFFFF','yellow':'&H0000FFFF','cyan':'&H00FFFF00'}[color]!;
+      final style = 'FontName=$font,FontSize=$fontSize,PrimaryColour=$primary,OutlineColour=&H00000000,Outline=2,Shadow=1,Alignment=$alignment,MarginV=20';
+      final filter = "subtitles=filename='${safe.path}':fontsdir=/system/fonts:force_style='$style'";
+      final out = await _buildOutputPath(preview ? 'subtitle_preview' : 'subtitled_video', 'mp4', folder: preview ? 'preview' : 'exports');
+      final cmd = '-y -i "$input" ${preview ? "-t 10 " : ""}-vf "$filter" '
+          '-map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf 23 '
+          '-c:a aac -b:a 192k -movflags +faststart "$out"';
+      return await _execute(cmd, out);
+    } finally {
+      await temporary.delete(recursive: true);
+    }
+  }
+
   static Future<File> addTextToVideo({
     required String input,
     required String text,

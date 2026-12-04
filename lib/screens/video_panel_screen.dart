@@ -43,6 +43,11 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
   String _platformPreset = 'reels';
   bool _cropToFill = true;
   String _background = 'black';
+  String? _subtitlePath;
+  String _subtitleFont = 'Noto Naskh Arabic';
+  String _subtitleColor = 'white';
+  int _subtitlePosition = 2;
+  double _subtitleSize = 24;
 
   static const Map<String, Map<String, Object>> _platformPresets = {
     'reels': {'label': 'Full HD رأسي — Reels / TikTok / Shorts', 'width': 1080, 'height': 1920},
@@ -140,6 +145,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       setState(() {
         _importedVideoFile = destination;
         _processedOutputFile = null;
+        _subtitlePath = null;
         _originalFileName = picked.name;
         _statusMessage = 'تم استيراد الفيديو وتجهيزه للتحرير بنجاح.';
         _isError = false;
@@ -917,6 +923,72 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     );
   }
 
+  Future<void> _pickSubtitles() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['srt'], allowMultiple: false);
+      if (!mounted || picked == null) return;
+      final file = picked.files.single;
+      if (file.path == null || file.size > 2 * 1024 * 1024) {
+        _showError('اختر ملف SRT لا يتجاوز 2 ميجابايت.');
+        return;
+      }
+      setState(() => _subtitlePath = file.path);
+    } catch (e) {
+      if (mounted) _showError('تعذر استيراد الترجمة: $e');
+    }
+  }
+
+  Future<File> _renderSubtitles(bool preview) => FFmpegService.burnSubtitles(
+    input: _importedVideoFile!.path, subtitlePath: _subtitlePath!,
+    fontSize: _subtitleSize.round(), font: _subtitleFont,
+    color: _subtitleColor, alignment: _subtitlePosition, preview: preview,
+  );
+
+  Future<void> _previewSubtitles() async {
+    if (_isProcessing || _subtitlePath == null || _importedVideoFile == null) return;
+    setState(() => _isProcessing = true);
+    File? result;
+    try {
+      await _controller?.pause();
+      result = await _renderSubtitles(true);
+      if (!mounted) return;
+      final previewFile = result;
+      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+        _FullscreenVideoPreview(videoFile: previewFile, initialPosition: Duration.zero)));
+    } catch (e) {
+      if (mounted) _showError('تعذر إنشاء المعاينة؛ تحقق من دعم مرشح الترجمة في FFmpeg: $e');
+    } finally {
+      if (result != null && await result.exists()) await result.delete();
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Widget _buildSubtitlePanel() {
+    if (_importedVideoFile == null) return const SizedBox.shrink();
+    return _sectionCard(title: 'الترجمة العربية على الفيديو', icon: Icons.subtitles_rounded,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('استورد ملف SRT مطابقاً لتوقيت الفيديو الحالي. المعاينة تعرض أول 10 ثوانٍ.'),
+        OutlinedButton.icon(onPressed: _isProcessing ? null : _pickSubtitles,
+          icon: const Icon(Icons.folder_open), label: Text(_subtitlePath == null ? 'استيراد SRT' : p.basename(_subtitlePath!))),
+        DropdownButton<String>(value: _subtitleFont, isExpanded: true,
+          items: const [DropdownMenuItem(value:'Noto Naskh Arabic',child:Text('نسخ عربي (Noto)')),DropdownMenuItem(value:'Roboto',child:Text('خط النظام (Roboto)'))],
+          onChanged: _isProcessing ? null : (v) {if(v != null) setState(() => _subtitleFont = v);}),
+        Text('حجم الخط: ${_subtitleSize.round()}'),
+        Slider(value:_subtitleSize,min:12,max:48,divisions:36,onChanged:_isProcessing ? null : (v)=>setState(()=>_subtitleSize=v)),
+        DropdownButton<String>(value:_subtitleColor,isExpanded:true,
+          items:const [DropdownMenuItem(value:'white',child:Text('أبيض')),DropdownMenuItem(value:'yellow',child:Text('أصفر')),DropdownMenuItem(value:'cyan',child:Text('سماوي'))],
+          onChanged:_isProcessing ? null : (v){if(v!=null)setState(()=>_subtitleColor=v);}),
+        DropdownButton<int>(value:_subtitlePosition,isExpanded:true,
+          items:const [DropdownMenuItem(value:2,child:Text('أسفل')),DropdownMenuItem(value:5,child:Text('وسط')),DropdownMenuItem(value:8,child:Text('أعلى'))],
+          onChanged:_isProcessing ? null : (v){if(v!=null)setState(()=>_subtitlePosition=v);}),
+        OutlinedButton.icon(onPressed:_isProcessing || _subtitlePath==null ? null : _previewSubtitles,
+          icon:const Icon(Icons.preview),label:const Text('معاينة قبل التصدير')),
+        FilledButton.icon(onPressed:_isProcessing || _subtitlePath==null ? null : ()=>_runVideoOperation(()=>_renderSubtitles(false),'دمج الترجمة'),
+          icon:const Icon(Icons.save),label:const Text('تصدير فيديو بالترجمة')),
+      ]),
+    );
+  }
+
   Widget _buildStatusPanel() {
     if (_statusMessage.isEmpty) return const SizedBox.shrink();
 
@@ -964,6 +1036,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               _buildImportPanel(),
               _buildVideoPreviewPanel(),
               _buildTrimPanel(),
+              _buildSubtitlePanel(),
               _buildPlatformExportPanel(),
               _buildCompressPanel(),
               _buildConvertAndExtractPanel(),
