@@ -1,3 +1,4 @@
+import 'time_range_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:async';
 import 'dart:io';
@@ -884,6 +885,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
               ),
             ],
           ),
+          OutlinedButton.icon(onPressed: _isProcessing || _totalDuration == Duration.zero ? null : () async { final range = await editTimeRange(context, _trimRange, _totalDuration.inMilliseconds.toDouble()); if (mounted && range != null) setState(() => _trimRange = range); }, icon: const Icon(Icons.edit), label: const Text('كتابة البداية والنهاية بالدقائق والثواني')),
           RangeSlider(
             values: _trimRange,
             min: 0,
