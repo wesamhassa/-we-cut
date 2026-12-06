@@ -141,43 +141,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
           : (uri.pathSegments.length >= 2 && uri.pathSegments.first == 'shorts'
               ? uri.pathSegments[1]
               : (uri.queryParameters['v'] ?? ''));
-      if (!RegExp(r'^[a-zA-Z0-9_-]{11}
-    final file = _file;
-    if (file == null || _busy) return;
-    setState(() { _busy = true; _message = 'جار استخراج الصوت'; });
-    try {
-      final audio = await FFmpegService.convertFormat(input: file.path, targetExt: 'mp3');
-      if (mounted) await Navigator.push(context, MaterialPageRoute(builder: (_) => AudioPanelScreen(sharedPath: audio.path)));
-    } catch (e) {
-      if (mounted) setState(() => _message = 'تعذر استخراج الصوت: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('تحميل فيديو من رابط')),
-    body: ListView(padding: const EdgeInsets.all(20), children: [
-      const Text('استخدم رابط فيديو مباشر أو رابط مشاركة Pinterest أو YouTube لمحتوى لديك إذن بتنزيله. يدعم يوتيوب حاليًا MP4 بصوت وصورة عند توفره.'),
-      const SizedBox(height: 16),
-      TextField(controller: _url, enabled: !_busy, keyboardType: TextInputType.url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الفيديو', border: OutlineInputBorder())),
-      TextButton.icon(onPressed: _busy ? null : () async { final data = await Clipboard.getData(Clipboard.kTextPlain); if (mounted) _url.text = data?.text ?? ''; }, icon: const Icon(Icons.content_paste), label: const Text('لصق الرابط')),
-      FilledButton.icon(onPressed: _busy ? null : _download, icon: const Icon(Icons.download), label: const Text('تحميل الفيديو')),
-      if (_busy) ...[
-        LinearProgressIndicator(value: _progress),
-        if (_progress != null) Text('${(_progress! * 100).round()}%'),
-        if (_client != null || _youtube != null) OutlinedButton(onPressed: () { _cancelled = true; _client?.close(force: true); _youtube?.close(); }, child: const Text('إلغاء التحميل')),
-      ],
-      Text(_message),
-      if (_file != null && !_busy) ...[
-        FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VideoPanelScreen(sharedPath: _file!.path))), icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة وتحرير الفيديو')),
-        OutlinedButton.icon(onPressed: _extract, icon: const Icon(Icons.audio_file), label: const Text('استخراج MP3 وتحريره')),
-        OutlinedButton.icon(onPressed: () => Share.shareXFiles([XFile(_file!.path)]), icon: const Icon(Icons.share), label: const Text('مشاركة أو حفظ الفيديو')),
-      ],
-    ]),
-  );
-}
-).hasMatch(id)) {
+      if (id.length != 11 || RegExp(r'[^a-zA-Z0-9_-]').hasMatch(id)) {
         throw const FormatException('رابط يوتيوب غير صالح');
       }
       final manifest = await yt.videos.streams
