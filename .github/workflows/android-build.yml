@@ -51,7 +51,7 @@ jobs:
           root = tree.getroot()
           if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
               root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
-          for mime in ("audio/*", "video/*"):
+          for mime in ("audio/*", "video/*", "text/plain"):
               f = ET.SubElement(activity, "intent-filter")
               ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
               ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})

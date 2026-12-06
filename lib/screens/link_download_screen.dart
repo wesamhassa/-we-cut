@@ -9,7 +9,8 @@ import 'audio_panel_screen.dart';
 import '../services/ffmpeg_service.dart';
 
 class LinkDownloadScreen extends StatefulWidget {
-  const LinkDownloadScreen({super.key});
+  const LinkDownloadScreen({super.key, this.initialUrl});
+  final String? initialUrl;
   @override
   State<LinkDownloadScreen> createState() => _LinkDownloadScreenState();
 }
@@ -21,6 +22,11 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
   File? _file;
   String _message = '';
   static const _limit = 2 * 1024 * 1024 * 1024;
+  @override
+  void initState() {
+    super.initState();
+    _url.text = widget.initialUrl ?? '';
+  }
   @override
   void dispose() {
     _cancelled = true;
