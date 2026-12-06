@@ -1,5 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
+import '../services/ffmpeg_service.dart';
+import 'audio_panel_screen.dart';
+import 'video_panel_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -14,6 +19,42 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   final _prompt = TextEditingController();
   String _provider = 'محلي مجاني', _answer = '';
   bool _busy = false;
+  String? _media;
+  File? _output;
+  String _action = 'extract';
+  final _start = TextEditingController(text: '0');
+  final _end = TextEditingController(text: '30');
+  bool get _audioOutput => _action == 'extract' || _action == 'trimAudio';
+  Future<void> _pickMedia() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['mp4','mov','mkv','webm','mp3','wav','m4a','aac','flac']);
+      if (mounted && result?.files.single.path != null) setState(() { _media = result!.files.single.path; _output = null; });
+    } catch (_) { if (mounted) setState(() => _answer = 'تعذر اختيار الملف'); }
+  }
+  Future<void> _executeEdit() async {
+    final input = _media;
+    if (_busy || input == null) return;
+    final action = _action;
+    final start = int.tryParse(_start.text), end = int.tryParse(_end.text);
+    if (action.startsWith('trim') && (start == null || end == null || start < 0 || end <= start || end > 86400)) {
+      setState(() => _answer = 'أدخل بداية ونهاية صحيحتين بالثواني'); return;
+    }
+    final approved = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text('تأكيد المونتاج'), content: const Text('سيتم إنشاء ملف جديد مع الاحتفاظ بالأصل.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تنفيذ'))]));
+    if (approved != true || !mounted || _busy) return;
+    setState(() { _busy = true; _output = null; });
+    try {
+      final File result;
+      switch (action) {
+        case 'extract': result = await FFmpegService.extractAudio(videoPath: input); break;
+        case 'compress': result = await FFmpegService.compressVideo(input: input); break;
+        case 'trimAudio': result = await FFmpegService.trimAudio(input: input, start: Duration(seconds: start!), end: Duration(seconds: end!)); break;
+        case 'trimVideo': result = await FFmpegService.trimVideo(input: input, start: Duration(seconds: start!), end: Duration(seconds: end!)); break;
+        default: throw StateError('Unknown action');
+      }
+      if (mounted) setState(() { _output = result; _answer = 'تم إنشاء الملف الجديد'; });
+    } catch (_) { if (mounted) setState(() => _answer = 'تعذر تنفيذ المونتاج. تحقق من نوع الملف والتوقيتات.'); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
   HttpClient? _client;
   static const _endpoints = {
     'محلي مجاني': '',
@@ -30,7 +71,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   @override
   void dispose() {
     _client?.close(force: true);
-    _key.dispose(); _model.dispose(); _prompt.dispose();
+    _key.dispose(); _model.dispose(); _prompt.dispose(); _start.dispose(); _end.dispose();
     super.dispose();
   }
   Future<void> _send(bool test) async {
@@ -94,7 +135,25 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       SelectableText(_answer),
       OutlinedButton(onPressed: _busy || _answer.isEmpty ? null : () => Clipboard.setData(ClipboardData(text: _answer)), child: const Text('نسخ الرد')),
       TextButton(onPressed: _busy ? null : () => setState(() { _key.clear(); _answer = ''; }), child: const Text('مسح المفتاح والرد')),
-      const Text('هذه النسخة تقدم المساعدة النصية فقط؛ لا تتحكم في الملفات أو تنشر الفيديو تلقائيًا.'),
+      const Divider(),
+      const Text('أدوات تنفيذ محلية مجانية — اختر العملية يدويًا. لا ينفذ النموذج أوامر تلقائية.'),
+      OutlinedButton(onPressed: _busy ? null : _pickMedia, child: const Text('اختيار ملف للمونتاج')),
+      if (_media != null) Text(_media!.split('/').last),
+      DropdownButton<String>(value: _action, isExpanded: true, items: const [
+        DropdownMenuItem(value: 'extract', child: Text('استخراج MP3 من الفيديو')),
+        DropdownMenuItem(value: 'compress', child: Text('ضغط الفيديو')),
+        DropdownMenuItem(value: 'trimAudio', child: Text('قص الصوت')),
+        DropdownMenuItem(value: 'trimVideo', child: Text('قص الفيديو')),
+      ], onChanged: _busy ? null : (v) { if (v != null) setState(() { _action = v; _output = null; }); }),
+      if (_action.startsWith('trim')) ...[
+        TextField(controller: _start, enabled: !_busy, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'البداية بالثواني')),
+        TextField(controller: _end, enabled: !_busy, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'النهاية بالثواني')),
+      ],
+      FilledButton(onPressed: _busy || _media == null ? null : _executeEdit, child: const Text('تنفيذ المونتاج')),
+      if (_output != null && !_busy) ...[
+        OutlinedButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => _audioOutput ? AudioPanelScreen(sharedPath: _output!.path) : VideoPanelScreen(sharedPath: _output!.path))), child: const Text('معاينة وتحرير الناتج')),
+        OutlinedButton(onPressed: () => Share.shareXFiles([XFile(_output!.path)]), child: const Text('مشاركة الناتج')),
+      ],
     ]),
   );
 }
