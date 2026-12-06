@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -31,7 +32,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     if (_busy) return;
     final uri = Uri.tryParse(_url.text.trim());
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
-      setState(() => _message = 'أدخل رابط HTTPS مباشر للفيديو');
+      setState(() => _message = 'أدخل رابط HTTPS للفيديو');
       return;
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
@@ -40,7 +41,39 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     IOSink? sink;
     try {
       final request = await client.getUrl(uri);
-      final response = await request.close().timeout(const Duration(seconds: 30));
+      request.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36');
+      request.headers.set(HttpHeaders.acceptHeader, 'text/html,video/*,*/*');
+      var response = await request.close().timeout(const Duration(seconds: 30));
+      final host = uri.host.toLowerCase();
+      if ((host == 'pin.it' || host == 'pinterest.com' || host.endsWith('.pinterest.com')) &&
+          response.statusCode == 200 && (response.headers.contentType?.mimeType == 'text/html' || response.headers.contentType?.mimeType == 'application/xhtml+xml')) {
+        final bytes = <int>[];
+        await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+          if (_cancelled) throw const HttpException('تم الإلغاء');
+          if (bytes.length + chunk.length > 8 * 1024 * 1024) {
+            throw const FormatException('صفحة المشاركة كبيرة جدًا');
+          }
+          bytes.addAll(chunk);
+        }
+        final html = utf8.decode(bytes, allowMalformed: true)
+            .replaceAll(r'\/', '/')
+            .replaceAll(r'\u002F', '/')
+            .replaceAll('&amp;', '&');
+        final matches = RegExp(r'https://v[0-9]+[.]pinimg[.]com/[^"\s<>\\]+[.]mp4(?:[?][^"\s<>\\]*)?', caseSensitive: false).allMatches(html);
+        Uri? media;
+        for (final match in matches) {
+          final candidate = Uri.tryParse(match.group(0)!);
+          if (candidate != null && candidate.scheme == 'https' &&
+              RegExp(r'^v[0-9]+[.]pinimg[.]com$').hasMatch(candidate.host) && candidate.userInfo.isEmpty) {
+            media = candidate;
+            break;
+          }
+        }
+        if (media == null) throw const FormatException('لم يُعثر على فيديو عام قابل للتنزيل في صفحة Pinterest');
+        final mediaRequest = await client.getUrl(media);
+        mediaRequest.headers.set(HttpHeaders.refererHeader, 'https://www.pinterest.com/');
+        response = await mediaRequest.close().timeout(const Duration(seconds: 30));
+      }
       if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
       const extensions = {'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/x-matroska':'mkv','video/x-msvideo':'avi','video/3gpp':'3gp'};
       final ext = extensions[response.headers.contentType?.mimeType];
@@ -68,7 +101,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
       partial = null;
       if (mounted) setState(() { _file = saved; _message = 'تم التحميل'; });
     } catch (e) {
-      if (mounted) setState(() => _message = _cancelled ? 'تم إلغاء التحميل' : 'تعذر التحميل: $e');
+      if (mounted) setState(() => _message = _cancelled ? 'تم إلغاء التحميل' : 'تعذر التحميل: ${e is FormatException ? e.message : e is HttpException ? e.message : 'تحقق من الاتصال والرابط وحاول مرة أخرى'}');
     } finally {
       try { await sink?.close(); } catch (_) {}
       try { await partial?.delete(); } catch (_) {}
@@ -94,7 +127,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('تحميل فيديو من رابط')),
     body: ListView(padding: const EdgeInsets.all(20), children: [
-      const Text('استخدم رابط HTTPS مباشر لملف فيديو لديك إذن بتنزيله.'),
+      const Text('استخدم رابط فيديو مباشر أو رابط مشاركة Pinterest لفيديو لديك إذن بتنزيله.'),
       const SizedBox(height: 16),
       TextField(controller: _url, enabled: !_busy, keyboardType: TextInputType.url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الفيديو', border: OutlineInputBorder())),
       TextButton.icon(onPressed: _busy ? null : () async { final data = await Clipboard.getData(Clipboard.kTextPlain); if (mounted) _url.text = data?.text ?? ''; }, icon: const Icon(Icons.content_paste), label: const Text('لصق الرابط')),
