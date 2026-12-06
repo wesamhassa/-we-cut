@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,6 +18,7 @@ class LinkDownloadScreen extends StatefulWidget {
 class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
   final _url = TextEditingController();
   HttpClient? _client;
+  YoutubeExplode? _youtube;
   bool _busy = false, _cancelled = false;
   double? _progress;
   File? _file;
@@ -31,6 +33,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
   void dispose() {
     _cancelled = true;
     _client?.close(force: true);
+    _youtube?.close();
     _url.dispose();
     super.dispose();
   }
@@ -39,6 +42,10 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     final uri = Uri.tryParse(_url.text.trim());
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
       setState(() => _message = 'أدخل رابط HTTPS للفيديو');
+      return;
+    }
+    if (['youtu.be', 'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].contains(uri.host.toLowerCase())) {
+      await _downloadYoutube(uri);
       return;
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
@@ -113,6 +120,82 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
       try { await partial?.delete(); } catch (_) {}
       client.close(force: true);
       _client = null;
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+  Future<void> _downloadYoutube(Uri uri) async {
+    final yt = YoutubeExplode();
+    setState(() {
+      _youtube = yt;
+      _busy = true;
+      _cancelled = false;
+      _progress = null;
+      _file = null;
+      _message = 'جار تحليل رابط يوتيوب';
+    });
+    File? partial;
+    IOSink? sink;
+    try {
+      final id = uri.host == 'youtu.be'
+          ? (uri.pathSegments.isEmpty ? '' : uri.pathSegments.first)
+          : (uri.pathSegments.length >= 2 && uri.pathSegments.first == 'shorts'
+              ? uri.pathSegments[1]
+              : (uri.queryParameters['v'] ?? ''));
+      if (id.length != 11 || RegExp(r'[^a-zA-Z0-9_-]').hasMatch(id)) {
+        throw const FormatException('رابط يوتيوب غير صالح');
+      }
+      final manifest = await yt.videos.streams
+          .getManifest(id)
+          .timeout(const Duration(seconds: 60));
+      final available = manifest.muxed
+          .where((stream) => stream.container == StreamContainer.mp4)
+          .toList()
+        ..sort((a, b) => b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+      if (available.isEmpty) {
+        throw const FormatException('لا توجد نسخة MP4 بصوت وصورة متاحة لهذا الفيديو');
+      }
+      final selected = available.first;
+      final total = selected.size.totalBytes;
+      if (total > _limit) throw const FormatException('الحد الأقصى 2 GB');
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = await Directory('${docs.path}/WE_CUT/downloads').create(recursive: true);
+      final target = File('${dir.path}/youtube_${DateTime.now().microsecondsSinceEpoch}.mp4');
+      partial = File('${target.path}.part');
+      sink = partial.openWrite();
+      var received = 0;
+      await for (final chunk in yt.videos.streams
+          .get(selected)
+          .timeout(const Duration(seconds: 45))) {
+        if (_cancelled) throw const HttpException('تم الإلغاء');
+        received += chunk.length;
+        if (received > _limit) throw const FormatException('الحد الأقصى 2 GB');
+        sink.add(chunk);
+        await sink.flush();
+        if (mounted) {
+          setState(() => _progress = total > 0
+              ? (received / total).clamp(0.0, 1.0).toDouble()
+              : null);
+        }
+      }
+      await sink.close();
+      sink = null;
+      if (_cancelled || received == 0 || (total > 0 && received != total)) {
+        throw const HttpException('التحميل غير مكتمل');
+      }
+      final saved = await partial.rename(target.path);
+      partial = null;
+      if (mounted) setState(() { _file = saved; _message = 'تم تنزيل الفيديو'; });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _message = _cancelled
+            ? 'تم إلغاء التحميل'
+            : 'تعذر تحميل فيديو يوتيوب: ${e is FormatException ? e.message : "تأكد أن الفيديو عام وأن تنزيله مسموح، ثم حاول مجددًا"}');
+      }
+    } finally {
+      try { await sink?.close(); } catch (_) {}
+      try { await partial?.delete(); } catch (_) {}
+      yt.close();
+      _youtube = null;
       if (mounted) setState(() => _busy = false);
     }
   }
