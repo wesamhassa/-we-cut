@@ -30,6 +30,19 @@ class MainActivity : FlutterActivity() {
         }
         sharedIntent = null
         setIntent(Intent(Intent.ACTION_MAIN))
+        if (incoming.type == "text/plain") {
+            val text = incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+            val link = android.util.Patterns.WEB_URL.matcher(text)
+            while (link.find()) {
+                val candidate = link.group()
+                if (candidate.startsWith("https://", ignoreCase = true)) {
+                    result.success(mapOf("url" to candidate))
+                    return
+                }
+            }
+            result.error("INVALID_LINK", "No HTTPS link found in shared text", null)
+            return
+        }
         @Suppress("DEPRECATION")
         val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         if (uri == null) { result.success(null); return }

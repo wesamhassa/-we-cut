@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'screens/home_screen.dart';
 import 'screens/audio_panel_screen.dart';
 import 'screens/video_panel_screen.dart';
+import 'screens/link_download_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,6 +45,13 @@ class _WeCutAppState extends State<WeCutApp> {
     try {
       final media = await _share.invokeMapMethod<String, dynamic>('receive');
       if (!mounted || media == null) return;
+      final link = media['url'] as String?;
+      if (link != null) {
+        _navigator.currentState?.push(MaterialPageRoute<void>(
+          builder: (_) => LinkDownloadScreen(initialUrl: link),
+        ));
+        return;
+      }
       final path = media['path'] as String;
       _navigator.currentState?.push(MaterialPageRoute<void>(
         builder: (_) => media['video'] == true ? VideoPanelScreen(sharedPath: path) : AudioPanelScreen(sharedPath: path),
