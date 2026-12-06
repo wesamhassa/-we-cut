@@ -123,7 +123,6 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   Future<void> _downloadYoutube(Uri uri) async {
     final yt = YoutubeExplode();
     setState(() {
@@ -159,7 +158,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('تحميل فيديو من رابط')),
     body: ListView(padding: const EdgeInsets.all(20), children: [
-      const Text('استخدم رابط فيديو مباشر أو رابط مشاركة Pinterest أو YouTube لمحتوى لديك إذن بتنزيله. يدعم يوتيوب حاليًا MP4 المدمج (حتى 360p عادة).'),
+      const Text('استخدم رابط فيديو مباشر أو رابط مشاركة Pinterest أو YouTube لمحتوى لديك إذن بتنزيله. يدعم يوتيوب حاليًا MP4 بصوت وصورة عند توفره.'),
       const SizedBox(height: 16),
       TextField(controller: _url, enabled: !_busy, keyboardType: TextInputType.url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الفيديو', border: OutlineInputBorder())),
       TextButton.icon(onPressed: _busy ? null : () async { final data = await Clipboard.getData(Clipboard.kTextPlain); if (mounted) _url.text = data?.text ?? ''; }, icon: const Icon(Icons.content_paste), label: const Text('لصق الرابط')),
