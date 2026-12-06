@@ -74,10 +74,48 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     _key.dispose(); _model.dispose(); _prompt.dispose(); _start.dispose(); _end.dispose();
     super.dispose();
   }
+  bool _prepareArabicCommand(String raw) {
+    var command = raw.trim().replaceAll(RegExp(r'[أإآ]'), 'ا').replaceAll(RegExp(r'[\u064B-\u065F]'), '');
+    const arabic = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹';
+    for (var i = 0; i < arabic.length; i++) {
+      command = command.replaceAll(arabic[i], (i % 10).toString());
+    }
+    String? action;
+    if (RegExp(r'^(استخرج|استخراج|حول الفيديو الى صوت)').hasMatch(command)) {
+      action = 'extract';
+    } else if (RegExp(r'^(اضغط|ضغط|قلل حجم) الفيديو').hasMatch(command)) {
+      action = 'compress';
+    } else if (RegExp(r'^(قص|اقطع) (الصوت|الفيديو)').hasMatch(command)) {
+      action = command.contains('الصوت') ? 'trimAudio' : 'trimVideo';
+      final match = RegExp(r'من\s+(\d{1,5}(?::\d{2})?)\s+(?:الى|حتى)\s+(\d{1,5}(?::\d{2})?)').firstMatch(command);
+      int? seconds(String value) {
+        final parts = value.split(':').map(int.parse).toList();
+        if (parts.length == 1) return parts.first;
+        if (parts.last >= 60) return null;
+        return parts.first * 60 + parts.last;
+      }
+      final start = match == null ? null : seconds(match.group(1)!);
+      final end = match == null ? null : seconds(match.group(2)!);
+      if (start == null || end == null || start >= end || end > 86400) {
+        setState(() => _answer = 'حدد التوقيت مثل: قص الفيديو من 0:10 إلى 1:20');
+        return true;
+      }
+      _start.text = start.toString();
+      _end.text = end.toString();
+    }
+    if (action == null) return false;
+    setState(() {
+      _action = action!;
+      _output = null;
+      _answer = 'تم تجهيز العملية. راجع الاختيار والتوقيتات أدناه، واختر الملف ثم اضغط تنفيذ المونتاج للتأكيد.';
+    });
+    return true;
+  }
   Future<void> _send(bool test) async {
     if (_busy) return;
     final key = _key.text.trim(), model = _model.text.trim();
     final prompt = test ? 'Reply only with OK.' : _prompt.text.trim();
+    if (!test && _prepareArabicCommand(prompt)) return;
     if (_provider == 'محلي مجاني') {
       if (prompt.isEmpty) { setState(() => _answer = 'اكتب موضوع الفيديو أولًا'); return; }
       setState(() => _answer = test ? 'الوضع المحلي جاهز ولا يحتاج إلى إنترنت أو مفتاح' : 'قالب نشر محلي (ليس نموذج ذكاء اصطناعي):\n\nالعنوان: $prompt\n\nالوصف: نقدم لكم محتوى حول $prompt. شاركونا آراءكم واستفساراتكم.\n\nالوسوم: #WE_CUT #محتوى\n\nخطة التحرير: راجع البداية والنهاية، اضبط الصوت، أضف الترجمة، ثم عاين الفيديو قبل التصدير.');
@@ -129,14 +167,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       TextField(controller: _key, enabled: !_busy && _provider != 'محلي مجاني', obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'API Key')),
       TextField(controller: _model, enabled: !_busy && _provider != 'محلي مجاني', decoration: const InputDecoration(labelText: 'اسم النموذج')),
       OutlinedButton(onPressed: _busy ? null : () => _send(true), child: const Text('اختبار الاتصال')),
-      TextField(controller: _prompt, enabled: !_busy, maxLines: 5, decoration: const InputDecoration(labelText: 'اطلب عنوانًا أو وصفًا أو خطة مونتاج')),
+      TextField(controller: _prompt, enabled: !_busy, maxLines: 5, decoration: const InputDecoration(labelText: 'اطلب وصفًا أو اكتب أمر مونتاج بالعربية')),
       FilledButton(onPressed: _busy ? null : () => _send(false), child: const Text('إرسال للمساعد')),
       if (_busy) const LinearProgressIndicator(),
       SelectableText(_answer),
       OutlinedButton(onPressed: _busy || _answer.isEmpty ? null : () => Clipboard.setData(ClipboardData(text: _answer)), child: const Text('نسخ الرد')),
       TextButton(onPressed: _busy ? null : () => setState(() { _key.clear(); _answer = ''; }), child: const Text('مسح المفتاح والرد')),
       const Divider(),
-      const Text('أدوات تنفيذ محلية مجانية — اختر العملية يدويًا. لا ينفذ النموذج أوامر تلقائية.'),
+      const Text('أدوات تنفيذ محلية مجانية — اختر العملية يدويًا أو اكتب: قص الفيديو من 0:10 إلى 1:20، أو استخرج الصوت، أو اضغط الفيديو. التنفيذ بعد التأكيد.'),
       OutlinedButton(onPressed: _busy ? null : _pickMedia, child: const Text('اختيار ملف للمونتاج')),
       if (_media != null) Text(_media!.split('/').last),
       DropdownButton<String>(value: _action, isExpanded: true, items: const [
