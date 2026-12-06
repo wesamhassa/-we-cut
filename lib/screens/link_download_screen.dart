@@ -64,7 +64,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
         for (final match in matches) {
           final candidate = Uri.tryParse(match.group(0)!);
           if (candidate != null && candidate.scheme == 'https' &&
-              RegExp(r'^v[0-9]+[.]pinimg[.]com && candidate.userInfo.isEmpty) {
+              RegExp(r'^v[0-9]+[.]pinimg[.]com$').hasMatch(candidate.host) && candidate.userInfo.isEmpty) {
             media = candidate;
             break;
           }
@@ -72,88 +72,6 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
         if (media == null) throw const FormatException('لم يُعثر على فيديو عام قابل للتنزيل في صفحة Pinterest');
         final mediaRequest = await client.getUrl(media);
         mediaRequest.headers.set(HttpHeaders.refererHeader, 'https://www.pinterest.com/');
-        mediaRequest.headers.set(HttpHeaders.userAgentHeader, request.headers.value(HttpHeaders.userAgentHeader)!);
-        response = await mediaRequest.close().timeout(const Duration(seconds: 30));
-      }
-      if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
-      const extensions = {'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/x-matroska':'mkv','video/x-msvideo':'avi','video/3gpp':'3gp'};
-      final ext = extensions[response.headers.contentType?.mimeType];
-      if (ext == null) throw const FormatException('الرابط ليس ملف فيديو مباشرًا مدعومًا');
-      final total = response.contentLength;
-      if (total > _limit) throw const FormatException('الحد الأقصى 2 GB');
-      final docs = await getApplicationDocumentsDirectory();
-      final dir = await Directory('${docs.path}/WE_CUT/downloads').create(recursive: true);
-      final target = File('${dir.path}/video_${DateTime.now().microsecondsSinceEpoch}.$ext');
-      partial = File('${target.path}.part');
-      sink = partial.openWrite();
-      int received = 0;
-      await for (final chunk in response.timeout(const Duration(seconds: 45))) {
-        if (_cancelled) throw const HttpException('تم الإلغاء');
-        received += chunk.length;
-        if (received > _limit) throw const FormatException('الحد الأقصى 2 GB');
-        sink.add(chunk);
-        await sink.flush();
-        if (mounted) setState(() => _progress = total > 0 ? (received / total).clamp(0.0, 1.0).toDouble() : null);
-      }
-      await sink.close();
-      sink = null;
-      if (_cancelled || received == 0 || (total > 0 && total != received)) throw const HttpException('التحميل غير مكتمل');
-      final saved = await partial.rename(target.path);
-      partial = null;
-      if (mounted) setState(() { _file = saved; _message = 'تم التحميل'; });
-    } catch (e) {
-      if (mounted) setState(() => _message = _cancelled ? 'تم إلغاء التحميل' : 'تعذر التحميل: ${e is FormatException ? e.message : e is HttpException ? e.message : 'تحقق من الاتصال والرابط وحاول مرة أخرى'}');
-    } finally {
-      try { await sink?.close(); } catch (_) {}
-      try { await partial?.delete(); } catch (_) {}
-      client.close(force: true);
-      _client = null;
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-  Future<void> _extract() async {
-    final file = _file;
-    if (file == null || _busy) return;
-    setState(() { _busy = true; _message = 'جار استخراج الصوت'; });
-    try {
-      final audio = await FFmpegService.convertFormat(input: file.path, targetExt: 'mp3');
-      if (mounted) await Navigator.push(context, MaterialPageRoute(builder: (_) => AudioPanelScreen(sharedPath: audio.path)));
-    } catch (e) {
-      if (mounted) setState(() => _message = 'تعذر استخراج الصوت: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('تحميل فيديو من رابط')),
-    body: ListView(padding: const EdgeInsets.all(20), children: [
-      const Text('استخدم رابط فيديو مباشر أو رابط مشاركة Pinterest لفيديو لديك إذن بتنزيله.'),
-      const SizedBox(height: 16),
-      TextField(controller: _url, enabled: !_busy, keyboardType: TextInputType.url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الفيديو', border: OutlineInputBorder())),
-      TextButton.icon(onPressed: _busy ? null : () async { final data = await Clipboard.getData(Clipboard.kTextPlain); if (mounted) _url.text = data?.text ?? ''; }, icon: const Icon(Icons.content_paste), label: const Text('لصق الرابط')),
-      FilledButton.icon(onPressed: _busy ? null : _download, icon: const Icon(Icons.download), label: const Text('تحميل بالجودة الأصلية')),
-      if (_busy) ...[
-        LinearProgressIndicator(value: _progress),
-        if (_progress != null) Text('${(_progress! * 100).round()}%'),
-        if (_client != null) OutlinedButton(onPressed: () { _cancelled = true; _client?.close(force: true); }, child: const Text('إلغاء التحميل')),
-      ],
-      Text(_message),
-      if (_file != null && !_busy) ...[
-        FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VideoPanelScreen(sharedPath: _file!.path))), icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة وتحرير الفيديو')),
-        OutlinedButton.icon(onPressed: _extract, icon: const Icon(Icons.audio_file), label: const Text('استخراج MP3 وتحريره')),
-        OutlinedButton.icon(onPressed: () => Share.shareXFiles([XFile(_file!.path)]), icon: const Icon(Icons.share), label: const Text('مشاركة أو حفظ الفيديو')),
-      ],
-    ]),
-  );
-}
-).hasMatch(candidate.host) && candidate.userInfo.isEmpty) {
-            media = candidate;
-            break;
-          }
-        }
-        if (media == null) throw const FormatException('لم يُعثر على فيديو عام قابل للتنزيل في صفحة Pinterest');
-        final mediaRequest = await client.getUrl(media);
         response = await mediaRequest.close().timeout(const Duration(seconds: 30));
       }
       if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
