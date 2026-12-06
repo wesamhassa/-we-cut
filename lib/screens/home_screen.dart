@@ -5,6 +5,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'video_panel_screen.dart';
 import 'link_download_screen.dart';
+import 'publish_screen.dart';
+import 'ai_assistant_screen.dart';
 import 'audio_panel_screen.dart';
 import 'shared_panel_screen.dart';
 import 'transcript_panel_screen.dart';
@@ -113,6 +115,10 @@ class HomeScreen extends StatelessWidget {
                     _PanelCard(icon: Icons.download_rounded, title: 'تحميل فيديو من رابط', subtitle: 'تحميل ملف فيديو مباشر ومعاينته وتحريره', tags: const ['HTTPS', 'MP3', 'مشاركة'], destination: const LinkDownloadScreen()),
                     const SizedBox(height: 12),
                     _PanelCard(icon: Icons.subtitles_rounded, title: 'محرر التفريغ العربي', subtitle: 'استيراد النصوص والتوقيتات ومراجعتها ومشاركتها محلياً', tags: const ['TXT', 'SRT', 'VTT'], destination: const TranscriptPanelScreen()),
+                    const SizedBox(height: 12),
+                    _PanelCard(icon: Icons.publish, title: 'استوديو النشر', subtitle: 'تجهيز الفيديو والعنوان والوصف ومشاركته إلى منصات النشر', tags: const ['YouTube', 'الوصف', 'المشاركة'], destination: const PublishScreen()),
+                    const SizedBox(height: 12),
+                    _PanelCard(icon: Icons.auto_awesome, title: 'WE CUT AI', subtitle: 'مساعد ذكي بمفتاح API خاص بك', tags: const ['AI', 'API', 'الوصف'], destination: const AiAssistantScreen()),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(onPressed: () => _checkUpdates(context), icon: const Icon(Icons.system_update), label: const Text('التحقق من تحديث التطبيق')),
                     const SizedBox(height: 22),
