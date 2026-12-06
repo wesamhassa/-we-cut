@@ -10,18 +10,20 @@ class AiAssistantScreen extends StatefulWidget {
 }
 class _AiAssistantScreenState extends State<AiAssistantScreen> {
   final _key = TextEditingController();
-  final _model = TextEditingController(text: 'gpt-4o-mini');
+  final _model = TextEditingController(text: 'بدون نموذج خارجي');
   final _prompt = TextEditingController();
-  String _provider = 'OpenAI', _answer = '';
+  String _provider = 'محلي مجاني', _answer = '';
   bool _busy = false;
   HttpClient? _client;
   static const _endpoints = {
+    'محلي مجاني': '',
     'OpenAI': 'https://api.openai.com/v1/chat/completions',
     'DeepSeek': 'https://api.deepseek.com/chat/completions',
     'Groq': 'https://api.groq.com/openai/v1/chat/completions',
     'OpenRouter': 'https://openrouter.ai/api/v1/chat/completions',
   };
   static const _models = {
+    'محلي مجاني': 'بدون نموذج خارجي',
     'OpenAI': 'gpt-4o-mini', 'DeepSeek': 'deepseek-chat',
     'Groq': 'llama-3.3-70b-versatile', 'OpenRouter': 'openai/gpt-4o-mini',
   };
@@ -35,6 +37,11 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     if (_busy) return;
     final key = _key.text.trim(), model = _model.text.trim();
     final prompt = test ? 'Reply only with OK.' : _prompt.text.trim();
+    if (_provider == 'محلي مجاني') {
+      if (prompt.isEmpty) { setState(() => _answer = 'اكتب موضوع الفيديو أولًا'); return; }
+      setState(() => _answer = test ? 'الوضع المحلي جاهز ولا يحتاج إلى إنترنت أو مفتاح' : 'قالب نشر محلي (ليس نموذج ذكاء اصطناعي):\n\nالعنوان: $prompt\n\nالوصف: نقدم لكم محتوى حول $prompt. شاركونا آراءكم واستفساراتكم.\n\nالوسوم: #WE_CUT #محتوى\n\nخطة التحرير: راجع البداية والنهاية، اضبط الصوت، أضف الترجمة، ثم عاين الفيديو قبل التصدير.');
+      return;
+    }
     if (key.isEmpty || model.isEmpty || prompt.isEmpty) {
       setState(() => _answer = 'أدخل المفتاح والنموذج والأمر أولًا'); return;
     }
@@ -77,8 +84,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     body: ListView(padding: const EdgeInsets.all(20), children: [
       const Text('المفتاح يُستخدم في هذه الجلسة فقط ويُرسل مباشرة إلى المزود المختار عبر HTTPS. قد تُحسب رسوم على الطلبات. لا ترسل معلومات حساسة.'),
       DropdownButton<String>(value: _provider, isExpanded: true, items: _endpoints.keys.map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: _busy ? null : (v) { if (v != null) setState(() { _provider = v; _key.clear(); _model.text = _models[v]!; _answer = ''; }); }),
-      TextField(controller: _key, enabled: !_busy, obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'API Key')),
-      TextField(controller: _model, enabled: !_busy, decoration: const InputDecoration(labelText: 'اسم النموذج')),
+      const Text('الوضع المحلي مجاني بلا مفتاح ويقدم قوالب ثابتة. قد يوفر Groq وOpenRouter نماذج مجانية بحدود استخدام متغيرة؛ يلزم مفتاح.'),
+      TextField(controller: _key, enabled: !_busy && _provider != 'محلي مجاني', obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'API Key')),
+      TextField(controller: _model, enabled: !_busy && _provider != 'محلي مجاني', decoration: const InputDecoration(labelText: 'اسم النموذج')),
       OutlinedButton(onPressed: _busy ? null : () => _send(true), child: const Text('اختبار الاتصال')),
       TextField(controller: _prompt, enabled: !_busy, maxLines: 5, decoration: const InputDecoration(labelText: 'اطلب عنوانًا أو وصفًا أو خطة مونتاج')),
       FilledButton(onPressed: _busy ? null : () => _send(false), child: const Text('إرسال للمساعد')),
