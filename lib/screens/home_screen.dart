@@ -10,6 +10,7 @@ import 'ai_assistant_screen.dart';
 import 'audio_panel_screen.dart';
 import 'shared_panel_screen.dart';
 import 'transcript_panel_screen.dart';
+import 'account_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -119,6 +120,8 @@ class HomeScreen extends StatelessWidget {
                     _PanelCard(icon: Icons.publish, title: 'استوديو النشر', subtitle: 'تجهيز الفيديو والعنوان والوصف ومشاركته إلى منصات النشر', tags: const ['YouTube', 'الوصف', 'المشاركة'], destination: const PublishScreen()),
                     const SizedBox(height: 12),
                     _PanelCard(icon: Icons.auto_awesome, title: 'WE CUT AI', subtitle: 'مساعد ذكي بمفتاح API خاص بك', tags: const ['AI', 'API', 'الوصف'], destination: const AiAssistantScreen()),
+                    const SizedBox(height: 12),
+                    _PanelCard(icon: Icons.account_circle_outlined, title: 'حساب WE CUT', subtitle: 'التسجيل بالبريد الإلكتروني اختيارياً', tags: const ['Supabase', 'الحساب'], destination: const AccountScreen()),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(onPressed: () => _checkUpdates(context), icon: const Icon(Icons.system_update), label: const Text('التحقق من تحديث التطبيق')),
                     const SizedBox(height: 22),
