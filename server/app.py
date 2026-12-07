@@ -1,4 +1,6 @@
 import os
+import json
+import urllib.request
 import secrets
 import tempfile
 from pathlib import Path
@@ -32,6 +34,35 @@ def infer(path):
         items = [{"start": s.start, "end": s.end, "text": s.text.strip()} for s in segments if s.text.strip()]
         return {"text": " ".join(s["text"] for s in items), "segments": items, "language": "ar"}
 
+def infer_openai(path, extension):
+    key = os.getenv("OPENAI_API_KEY", "")
+    if not key:
+        raise HTTPException(503, "OpenAI transcription is not configured")
+    if extension not in {"mp3", "wav", "m4a", "ogg", "flac", "mp4", "webm"}:
+        raise HTTPException(415, "Unsupported OpenAI audio format")
+    if Path(path).stat().st_size > 25_000_000:
+        raise HTTPException(413, "OpenAI audio exceeds 25 MB")
+    boundary = secrets.token_hex(24)
+    fields = {"model": "gpt-transcribe", "language": "ar"}
+    body = bytearray()
+    for name, value in fields.items():
+        body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.{extension}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode())
+    body.extend(Path(path).read_bytes())
+    body.extend(f'\r\n--{boundary}--\r\n'.encode())
+    req = urllib.request.Request("https://api.openai.com/v1/audio/transcriptions",
+        data=bytes(body), headers={"Authorization": "Bearer " + key,
+        "Content-Type": "multipart/form-data; boundary=" + boundary}, method="POST")
+    with urllib.request.urlopen(req, timeout=180) as response:
+        raw = response.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("Response too large")
+    result = json.loads(raw)
+    text = result.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Empty transcription")
+    return {"text": text.strip(), "segments": [], "language": "ar"}
+
 @app.post("/transcribe")
 async def transcribe(request: Request):
     if not secrets.compare_digest(request.headers.get("authorization", ""), "Bearer " + TOKEN):
@@ -64,6 +95,10 @@ async def process_audio(request):
         if not size:
             raise HTTPException(400, "Empty audio")
         try:
+            if request.headers.get('x-transcription-provider') == 'openai':
+                return await run_in_threadpool(infer_openai, str(path), request.headers.get('x-audio-extension', ''))
             return await run_in_threadpool(infer, str(path))
+        except HTTPException:
+            raise
         except Exception:
             raise HTTPException(422, "Could not transcribe audio")
