@@ -7,9 +7,14 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -103,3 +108,39 @@ jobs:
           name: we-cut-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      - name: Build ARM64 APK
+        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+
+      - name: Validate ARM64 APK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          apk = Path("build/app/outputs/flutter-apk/app-arm64-v8a-release.apk")
+          with zipfile.ZipFile(apk) as z:
+              assert z.testzip() is None, "APK CRC check failed"
+              abis = {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}
+              assert abis == {"arm64-v8a"}, abis
+              assert "lib/arm64-v8a/libapp.so" in z.namelist()
+          print("ARM64 APK size:", apk.stat().st_size)
+          PY
+
+      - name: Upload ARM64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: we-cut-arm64-apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+
+      - name: Publish direct ARM64 download
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk release/WE-CUT-ARM64.apk
+          cd release
+          sha256sum WE-CUT-ARM64.apk > WE-CUT-ARM64.apk.sha256
+          TAG="android-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" WE-CUT-ARM64.apk WE-CUT-ARM64.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WE CUT Android ARM64 build ${GITHUB_RUN_NUMBER}" --notes "ARM64-only APK. Install directly without extracting ZIP. CI build; device testing not implied." --latest=false
