@@ -194,7 +194,7 @@ class FFmpegService {
     if (!await _hasAudioStream(input)) {
       throw Exception('الملف لا يحتوي على مسار صوتي.');
     }
-    final gains = [low, lowMid, mid, highMid, high, reverbMix, reverbRoom, outputVolume];
+    final gains = [low, lowMid, mid, highMid, high, reverbMix, reverbRoom, outputVolume, echoMix, bass, noiseReduction, speed, pitch];
     if (gains.any((value) => !value.isFinite)) {
       throw Exception('إعدادات المؤثرات تحتوي على قيمة غير صالحة.');
     }
@@ -222,6 +222,10 @@ class FFmpegService {
       bands.addAll(['aresample=48000', 'asetrate=${(48000 * safePitch).round()}', 'aresample=48000', 'atempo=${1 / safePitch}']);
     }
     if (speed != 1) bands.add('atempo=${speed.clamp(0.5, 2.0)}');
+    // Prevent boosted EQ and bass from clipping the PCM output.
+    if ([low, lowMid, mid, highMid, high, bass].any((gain) => gain > 0)) {
+      bands.add('alimiter=limit=0.95:level=false');
+    }
     bands.add('volume=${outputVolume.clamp(0.0, 1.0).toStringAsFixed(3)}');
     final out = await _buildOutputPath('audio_studio', 'wav', folder: 'audio');
     final cmd = '-y -i "$input" -vn -af "${bands.join(',')}" '
