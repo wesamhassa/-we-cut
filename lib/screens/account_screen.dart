@@ -29,6 +29,72 @@ class _AccountScreenState extends State<AccountScreen> {
   }
   HttpClient? _client;
 
+  Future<void> _resendConfirmation() async {
+    if (_busy || _accessToken != null) return;
+    final email = _email.text.trim();
+    if (!email.contains('@')) {
+      setState(() => _status = 'أدخل البريد الإلكتروني أولاً.');
+      return;
+    }
+    setState(() { _busy = true; _status = ''; });
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    _client = client;
+    try {
+      final request = await client.postUrl(Uri.parse('$_base/resend'));
+      request.followRedirects = false;
+      request.headers.set('apikey', _publishable);
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode({'type': 'signup', 'email': email}));
+      final response = await request.close().timeout(const Duration(seconds: 30));
+      if (!mounted) return;
+      setState(() => _status = response.statusCode >= 200 && response.statusCode < 300
+          ? 'إذا كان الحساب يحتاج إلى تأكيد، راجع بريدك ومجلد الرسائل غير المرغوب فيها.'
+          : response.statusCode == 429 ? 'محاولات كثيرة. حاول لاحقاً.' : 'تعذر إرسال الطلب. تحقق من البريد وحاول لاحقاً.');
+    } catch (_) {
+      if (mounted) setState(() => _status = 'تعذر الاتصال بخدمة الحساب.');
+    } finally {
+      client.close(force: true);
+      _client = null;
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signOut() async {
+    if (_busy) return;
+    final token = _accessToken;
+    if (token == null) return;
+    setState(() => _busy = true);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    _client = client;
+    var revoked = false;
+    try {
+      final request = await client.postUrl(Uri.parse('$_base/logout?scope=local'));
+      request.followRedirects = false;
+      request.headers.set('apikey', _publishable);
+      request.headers.set('Authorization', 'Bearer $token');
+      final response = await request.close().timeout(const Duration(seconds: 15));
+      revoked = response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      // Local logout still works offline.
+    } finally {
+      client.close(force: true);
+      _client = null;
+      if (mounted) {
+        setState(() {
+          _commands = [];
+          _commandsLoaded = false;
+          _password.clear();
+          _busy = false;
+          _status = revoked ? 'تم تسجيل الخروج.' : 'تم تسجيل الخروج محلياً؛ تعذر تأكيد إنهاء الجلسة على الخادم.';
+          if (_accessToken == token) _accessToken = null;
+        });
+      } else if (_sessionToken == token) {
+        _sessionToken = null;
+        AccountScreen.sessionChanges.value = false;
+      }
+    }
+  }
+
   Future<void> _authenticate(bool signup) async {
     final email = _email.text.trim();
     final password = _password.text;
@@ -167,8 +233,9 @@ class _AccountScreenState extends State<AccountScreen> {
       if (_accessToken == null) ...[
         FilledButton(onPressed: _busy ? null : () => _authenticate(false), child: const Text('تسجيل الدخول')),
         OutlinedButton(onPressed: _busy ? null : () => _authenticate(true), child: const Text('إنشاء حساب')),
+        TextButton(onPressed: _busy ? null : _resendConfirmation, child: const Text('إعادة إرسال رسالة التأكيد')),
       ] else ...[
-        OutlinedButton(onPressed: _busy ? null : () => setState(() { _accessToken = null; _commands = []; _commandsLoaded = false; _status = 'تم إنهاء الجلسة المحلية.'; }), child: const Text('إنهاء الجلسة المحلية')),
+        OutlinedButton(onPressed: _busy ? null : _signOut, child: const Text('تسجيل الخروج')),
         const Divider(),
         const Text('الأوامر الذكية الواردة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
         const Text('عرض للمراجعة فقط. لن ينفذ التطبيق أي أمر أو يرفع أي ملف تلقائياً.'),
