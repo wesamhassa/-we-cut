@@ -41,6 +41,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
 
   RangeValues _trimRange = const RangeValues(0, 1000);
   int _selectedCrf = 28;
+  bool _improveSpeech = false;
   String _targetFormat = 'mp4';
   String _platformPreset = 'reels';
   bool _cropToFill = true;
@@ -568,6 +569,13 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
           const SizedBox(height: 8),
           const Text('راجع ملكية الصوت والصورة، وأضف شرحك أو تسجيلك الأصلي عند الحاجة. افحص النصوص والعلامات المائية ورموز QR يدوياً. لا يضمن هذا الفحص أهلية الترشيح.'),
           const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('تحسين وضوح التسجيل البشري'),
+            subtitle: const Text('تقليل ضوضاء خفيف وضبط مستوى الصوت؛ أوقفه إذا تغير طابع التلاوة.'),
+            value: _improveSpeech,
+            onChanged: _isProcessing || _isImporting ? null : (value) => setState(() => _improveSpeech = value),
+          ),
           FilledButton.icon(
             onPressed: _isProcessing || _isImporting ? null : () {
               final input = _importedVideoFile;
@@ -580,6 +588,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
                   cropToFill: false,
                   background: 'black',
                   crf: 18,
+                  improveSpeech: _improveSpeech,
                 ),
                 'تصدير نسخة رأسية عالية الجودة',
                 reloadVideoPlayer: false,
