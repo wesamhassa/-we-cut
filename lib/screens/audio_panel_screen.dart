@@ -1103,13 +1103,16 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
           ],
           const SizedBox(height: 10),
           OutlinedButton.icon(
-            onPressed: _isProcessing ? null : () => setState(() {
-              for (var i = 0; i < _eqGains.length; i++) { _eqGains[i] = 0; }
-              _reverbMix = 0;
-              _reverbRoom = 0.5;
-              _outputVolume = 1.0;
-              _extraEffects.setAll(0, [0, 0, 0, 0, 1, 1]);
-            }),
+            onPressed: _isProcessing ? null : () {
+              setState(() {
+                for (var i = 0; i < _eqGains.length; i++) { _eqGains[i] = 0; }
+                _reverbMix = 0;
+                _reverbRoom = 0.5;
+                _outputVolume = 1.0;
+                _extraEffects.setAll(0, [0, 0, 0, 0, 1, 1]);
+              });
+              _scheduleLiveEffects();
+            },
             icon: const Icon(Icons.restart_alt_rounded),
             label: const Text('إعادة ضبط المؤثرات'),
           ),
