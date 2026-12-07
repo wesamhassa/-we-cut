@@ -1040,6 +1040,17 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     }
   }
 
+  void _applyVoicePreset(bool speech) {
+    setState(() {
+      _eqGains.setAll(0, speech ? [-4.0, -2.0, 2.0, 3.0, 0.0] : [-2.0, -1.0, 1.0, 1.5, 0.0]);
+      _reverbMix = 0;
+      _reverbRoom = 0.5;
+      _outputVolume = 0.9;
+      _extraEffects.setAll(0, [0.0, 0.0, 0.0, speech ? 8.0 : 4.0, 1.0, 1.0]);
+    });
+    _scheduleLiveEffects();
+  }
+
   Widget _buildAudioEffectsPanel() {
     if (_importedAudioFile == null) return const SizedBox.shrink();
     return _sectionCard(
@@ -1052,6 +1063,13 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
           Text('مستوى صوت التصدير: ${(_outputVolume * 100).round()}%'),
           Slider(value: _outputVolume, min: 0, max: 1, divisions: 100, onChanged: _isProcessing ? null : (v) { setState(() => _outputVolume = v); _scheduleLiveEffects(); }),
           OutlinedButton.icon(onPressed: _isProcessing ? null : _previewEffects, icon: const Icon(Icons.play_circle_outline), label: const Text('استمع قبل التصدير')),
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton(onPressed: _isProcessing ? null : () => _applyVoicePreset(true), child: const Text('وضوح الخطب')),
+              OutlinedButton(onPressed: _isProcessing ? null : () => _applyVoicePreset(false), child: const Text('نقاء التلاوة')),
+            ],
+          ),
           const Text('معادل الترددات EQ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           const SizedBox(height: 4),
           const Text('اضبط خمسة نطاقات ترددية بدقة من -12 إلى +12 ديسيبل.',
