@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 class AccountScreen extends StatefulWidget {
   static bool get signedIn => _AccountScreenState._sessionToken != null;
   static Future<dynamic> cloudRequest(String method, {Map<String, dynamic>? body}) => _AccountScreenState.cloudRequest(method, body: body);
+  static Future<dynamic> pendingCommands() => _AccountScreenState.cloudRequest('GET', commands: true);
   const AccountScreen({super.key});
   @override
   State<AccountScreen> createState() => _AccountScreenState();
@@ -67,13 +68,14 @@ class _AccountScreenState extends State<AccountScreen> {
     }
   }
 
-  static Future<dynamic> cloudRequest(String method, {Map<String, dynamic>? body}) async {
+  static Future<dynamic> cloudRequest(String method, {Map<String, dynamic>? body, bool commands = false}) async {
     final token = _sessionToken;
     if (token == null) throw StateError('Sign in first');
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
-      final uri = Uri.parse('https://nrzeexrnnrqqudxuphnt.supabase.co/rest/v1/wecut_transcripts')
-          .replace(queryParameters: method == 'GET' ? {'select':'id,title,snapshot,created_at','order':'created_at.desc','limit':'10'} : null);
+      if (commands && method != 'GET') throw StateError('Read only');
+      final uri = Uri.parse(commands ? 'https://nrzeexrnnrqqudxuphnt.supabase.co/rest/v1/wecut_remote_commands' : 'https://nrzeexrnnrqqudxuphnt.supabase.co/rest/v1/wecut_transcripts')
+          .replace(queryParameters: commands ? {'select':'id,operation,parameters,expires_at','status':'eq.pending','expires_at':'gt.${DateTime.now().toUtc().toIso8601String()}','order':'created_at.desc','limit':'20'} : method == 'GET' ? {'select':'id,title,snapshot,created_at','order':'created_at.desc','limit':'10'} : null);
       final request = await client.openUrl(method, uri);
       request.followRedirects = false;
       request.headers.set('apikey', _publishable);
