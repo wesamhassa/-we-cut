@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'screens/home_screen.dart';
+import 'screens/account_screen.dart';
 import 'screens/audio_panel_screen.dart';
 import 'screens/video_panel_screen.dart';
 import 'screens/link_download_screen.dart';
@@ -33,18 +34,32 @@ class _WeCutAppState extends State<WeCutApp> {
   @override
   void initState() {
     super.initState();
+    AccountScreen.sessionChanges.addListener(_sessionChanged);
     _share.setMethodCallHandler((call) async {
       if (call.method == 'available') await _receive();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _receive());
   }
 
+  void _sessionChanged() {
+    if (!mounted) return;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!AccountScreen.signedIn) {
+        _navigator.currentState?.popUntil((route) => route.isFirst);
+      } else {
+        _receive();
+      }
+    });
+  }
+
   Future<void> _receive() async {
-    if (_receiving) return;
+    if (_receiving || !AccountScreen.signedIn) return;
     _receiving = true;
     try {
       final media = await _share.invokeMapMethod<String, dynamic>('receive');
-      if (!mounted || media == null) return;
+      if (!mounted || !AccountScreen.signedIn || media == null) return;
       final link = media['url'] as String?;
       if (link != null) {
         _navigator.currentState?.push(MaterialPageRoute<void>(
@@ -70,6 +85,7 @@ class _WeCutAppState extends State<WeCutApp> {
 
   @override
   void dispose() {
+    AccountScreen.sessionChanges.removeListener(_sessionChanged);
     _share.setMethodCallHandler(null);
     super.dispose();
   }
@@ -133,7 +149,7 @@ class _WeCutAppState extends State<WeCutApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: const HomeScreen(),
+      home: AccountScreen.signedIn ? const HomeScreen() : const AccountScreen(gateway: true),
     );
   }
 }
