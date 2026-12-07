@@ -3,6 +3,9 @@ on:
   push:
     branches: [design/modern-we-cut-ui]
     paths: ['server/**', '.github/workflows/speech-server.yml']
+  pull_request:
+    branches: [main]
+    paths: ['server/**', '.github/workflows/speech-server.yml']
   workflow_dispatch:
 jobs:
   tests:
