@@ -110,6 +110,7 @@ class TranscriptionService {
   static Future<TranscriptionResult> transcribe({
     required String endpoint, required String token, required File file,
     required void Function(double) onProgress,
+    bool useOpenAI = false,
   }) async {
     final base = Uri.parse(endpoint);
     if (base.scheme != 'https' || base.host.isEmpty || base.userInfo.isNotEmpty || base.hasQuery || base.hasFragment || token.isEmpty || token.contains(RegExp(r'[\r\n]'))) {
@@ -118,6 +119,10 @@ class TranscriptionService {
     final uri = base.replace(path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}/transcribe');
     final size = await file.length();
     if (size <= 0 || size > maxAudioBytes) throw const FormatException('Invalid audio size');
+    final extension = file.path.split('.').last.toLowerCase();
+    if (useOpenAI && (size > 25000000 || !['mp3','wav','m4a','ogg','flac','mp4','webm'].contains(extension))) {
+      throw const FormatException('OpenAI audio must be a supported format and at most 25 MB');
+    }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
       final request = await client.postUrl(uri);
@@ -125,6 +130,10 @@ class TranscriptionService {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       request.headers.contentType = ContentType.binary;
       request.headers.set('X-Language', 'ar');
+      if (useOpenAI) {
+        request.headers.set('X-Transcription-Provider', 'openai');
+        request.headers.set('X-Audio-Extension', extension);
+      }
       request.contentLength = size;
       var sent = 0;
       await request.addStream(file.openRead().map((chunk) {

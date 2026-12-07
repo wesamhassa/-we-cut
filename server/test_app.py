@@ -64,5 +64,36 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(fake.transcribe.call_args.kwargs["language"], "ar")
         self.assertTrue(fake.transcribe.call_args.kwargs["vad_filter"])
 
+
+    def test_openai_missing_key(self):
+        headers = dict(self.headers, **{"X-Transcription-Provider": "openai", "X-Audio-Extension": "wav"})
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch.object(app.urllib.request, "urlopen") as call:
+            result = self.client.post("/transcribe", content=b"audio", headers=headers)
+            self.assertEqual(result.status_code, 503)
+            call.assert_not_called()
+
+    def test_openai_invalid_extension(self):
+        headers = dict(self.headers, **{"X-Transcription-Provider": "openai", "X-Audio-Extension": "exe"})
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}), patch.object(app.urllib.request, "urlopen") as call:
+            result = self.client.post("/transcribe", content=b"audio", headers=headers)
+            self.assertEqual(result.status_code, 415)
+            call.assert_not_called()
+
+    def test_openai_multipart_arabic(self):
+        headers = dict(self.headers, **{"X-Transcription-Provider": "openai", "X-Audio-Extension": "wav"})
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}), patch.object(app.urllib.request, "urlopen") as call, patch.object(app, "infer") as local:
+            call.return_value.__enter__.return_value.read.return_value = '{"text":"نص عربي"}'.encode()
+            result = self.client.post("/transcribe", content=b"audio", headers=headers)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), {"text": "نص عربي", "segments": [], "language": "ar"})
+            request = call.call_args.args[0]
+            self.assertEqual(request.full_url, "https://api.openai.com/v1/audio/transcriptions")
+            self.assertEqual(request.get_header("Authorization"), "Bearer test-only")
+            self.assertIn(b'name="model"\r\n\r\ngpt-transcribe\r\n', request.data)
+            self.assertIn(b'name="languages[]"\r\n\r\nar\r\n', request.data)
+            self.assertNotIn(b'name="language"', request.data)
+            self.assertIn(b'filename="audio.wav"', request.data)
+            local.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
