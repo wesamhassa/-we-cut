@@ -19,6 +19,7 @@ class _AccountScreenState extends State<AccountScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
+  bool _showPassword = false;
   String _status = '';
   static String? _sessionToken;
   String? get _accessToken => _sessionToken;
@@ -32,8 +33,8 @@ class _AccountScreenState extends State<AccountScreen> {
     final email = _email.text.trim();
     final password = _password.text;
     if (_busy) return;
-    if (!email.contains('@') || password.length < 8) {
-      setState(() => _status = 'أدخل بريداً صحيحاً وكلمة مرور من 8 أحرف على الأقل.');
+    if (!email.contains('@') || password.isEmpty || (signup && password.length < 8)) {
+      setState(() => _status = 'أدخل بريداً صحيحاً وكلمة مرور. لإنشاء حساب يلزم 8 أحرف على الأقل.');
       return;
     }
     setState(() { _busy = true; _status = ''; });
@@ -53,7 +54,8 @@ class _AccountScreenState extends State<AccountScreen> {
       }
       if (!mounted) return;
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        setState(() => _status = 'تعذر التسجيل أو الدخول. تحقق من البيانات وتأكيد البريد، أو حاول لاحقاً.');
+        final message = response.statusCode == 429 ? 'محاولات كثيرة. حاول لاحقاً.' : 'تعذر التسجيل أو الدخول. تحقق من البيانات وتأكيد البريد، أو حاول لاحقاً.';
+        setState(() => _status = message);
         return;
       }
       final data = jsonDecode(utf8.decode(bytes));
@@ -160,7 +162,7 @@ class _AccountScreenState extends State<AccountScreen> {
       const SizedBox(height: 16),
       TextField(controller: _email, enabled: !_busy && _accessToken == null, keyboardType: TextInputType.emailAddress, autocorrect: false, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
       const SizedBox(height: 12),
-      TextField(controller: _password, enabled: !_busy && _accessToken == null, obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'كلمة المرور')),
+      TextField(controller: _password, enabled: !_busy && _accessToken == null, obscureText: !_showPassword, autocorrect: false, enableSuggestions: false, decoration: InputDecoration(labelText: 'كلمة المرور', suffixIcon: IconButton(tooltip: _showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: _busy ? null : () => setState(() => _showPassword = !_showPassword), icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility)))),
       const SizedBox(height: 16),
       if (_accessToken == null) ...[
         FilledButton(onPressed: _busy ? null : () => _authenticate(false), child: const Text('تسجيل الدخول')),
