@@ -111,6 +111,8 @@ class FFmpegService {
         return '-c:a flac';
       case 'ogg':
         return '-c:a libvorbis -q:a 4';
+      case 'opus':
+        return '-c:a libopus -b:a 128k';
       case 'm4a':
       case 'aac':
       default:
