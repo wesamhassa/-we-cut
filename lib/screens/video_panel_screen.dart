@@ -548,6 +548,52 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     );
   }
 
+  Widget _buildOriginalQualityPanel() {
+    final ctrl = _controller;
+    if (_importedVideoFile == null || ctrl == null || !ctrl.value.isInitialized) {
+      return const SizedBox.shrink();
+    }
+    final size = ctrl.value.size;
+    final lowResolution = size.shortestSide < 720;
+    return _sectionCard(
+      title: 'جودة المحتوى الأصلي قبل النشر',
+      icon: Icons.fact_check_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('دقة الملف الحالي: ${size.width.round()} × ${size.height.round()}'),
+          Text(lowResolution
+              ? 'تنبيه: دقة المصدر منخفضة. يفضل الرجوع إلى التسجيل الأصلي؛ تكبير الصورة لا يستعيد التفاصيل المفقودة.'
+              : 'دقة المصدر مناسبة مبدئياً. افحص وضوح الصورة والصوت بالمعاينة.'),
+          const SizedBox(height: 8),
+          const Text('راجع ملكية الصوت والصورة، وأضف شرحك أو تسجيلك الأصلي عند الحاجة. افحص النصوص والعلامات المائية ورموز QR يدوياً. لا يضمن هذا الفحص أهلية الترشيح.'),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _isProcessing || _isImporting ? null : () {
+              final input = _importedVideoFile;
+              if (input == null) return;
+              _runVideoOperation(
+                () => FFmpegService.resizeVideoForPlatform(
+                  input: input.path,
+                  width: 1080,
+                  height: 1920,
+                  cropToFill: false,
+                  background: 'black',
+                  crf: 18,
+                ),
+                'تصدير نسخة رأسية عالية الجودة',
+                reloadVideoPlayer: false,
+              );
+            },
+            icon: const Icon(Icons.high_quality),
+            label: const Text('تصدير 1080p مع الحفاظ على كامل الصورة'),
+          ),
+          const Text('MP4 / H.264 / 30 fps / AAC 192 kbps. يحفظ نسخة جديدة ولا يقتطع الصورة.'),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTrimPanel() {
     if (_importedVideoFile == null) return const SizedBox.shrink();
 
@@ -1062,6 +1108,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
             children: [
               _buildImportPanel(),
               _buildVideoPreviewPanel(),
+              _buildOriginalQualityPanel(),
               _buildTrimPanel(),
               _buildSubtitlePanel(),
               _buildPlatformExportPanel(),
