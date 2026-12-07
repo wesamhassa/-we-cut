@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 class AccountScreen extends StatefulWidget {
+  static final sessionChanges = ValueNotifier<bool>(false);
+  final bool gateway;
   static bool get signedIn => _AccountScreenState._sessionToken != null;
   static Future<dynamic> cloudRequest(String method, {Map<String, dynamic>? body}) => _AccountScreenState.cloudRequest(method, body: body);
   static Future<dynamic> pendingCommands() => _AccountScreenState.cloudRequest('GET', commands: true);
-  const AccountScreen({super.key});
+  const AccountScreen({super.key, this.gateway = false});
   @override
   State<AccountScreen> createState() => _AccountScreenState();
 }
@@ -20,7 +22,10 @@ class _AccountScreenState extends State<AccountScreen> {
   String _status = '';
   static String? _sessionToken;
   String? get _accessToken => _sessionToken;
-  set _accessToken(String? value) => _sessionToken = value;
+  set _accessToken(String? value) {
+    _sessionToken = value;
+    AccountScreen.sessionChanges.value = value != null;
+  }
   HttpClient? _client;
 
   Future<void> _authenticate(bool signup) async {
@@ -87,7 +92,10 @@ class _AccountScreenState extends State<AccountScreen> {
       }
       final response = await request.close().timeout(const Duration(seconds: 30));
       if (response.statusCode == 401) {
-        if (_sessionToken == token) _sessionToken = null;
+        if (_sessionToken == token) {
+          _sessionToken = null;
+          AccountScreen.sessionChanges.value = false;
+        }
         throw StateError('Session expired');
       }
       if (response.statusCode < 200 || response.statusCode >= 300) throw HttpException('Cloud request failed');
@@ -141,9 +149,19 @@ class _AccountScreenState extends State<AccountScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('حساب WE CUT')),
     body: ListView(padding: const EdgeInsets.all(20), children: [
-      const Text('التسجيل اختياري. جلسة الحساب مؤقتة داخل التطبيق، ولا يتم رفع ملفاتك تلقائياً.'),
+      if (widget.gateway) ...[
+        const SizedBox(height: 24),
+        const Icon(Icons.movie_creation_outlined, size: 72),
+        const Center(child: Text('WE CUT', style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold))),
+        const Center(child: Text('مرحباً بك في استوديو المونتاج')),
+        const SizedBox(height: 24),
+      ],
+      Text(widget.gateway ? 'سجل الدخول بالبريد الإلكتروني وكلمة المرور أو أنشئ حساباً جديداً.' : 'جلسة الحساب مؤقتة داخل التطبيق، ولا يتم رفع ملفاتك تلقائياً.'),
+      const SizedBox(height: 16),
       TextField(controller: _email, enabled: !_busy && _accessToken == null, keyboardType: TextInputType.emailAddress, autocorrect: false, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+      const SizedBox(height: 12),
       TextField(controller: _password, enabled: !_busy && _accessToken == null, obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'كلمة المرور')),
+      const SizedBox(height: 16),
       if (_accessToken == null) ...[
         FilledButton(onPressed: _busy ? null : () => _authenticate(false), child: const Text('تسجيل الدخول')),
         OutlinedButton(onPressed: _busy ? null : () => _authenticate(true), child: const Text('إنشاء حساب')),
