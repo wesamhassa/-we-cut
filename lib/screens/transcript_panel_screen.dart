@@ -146,14 +146,16 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       return;
     }
     String endpoint = '', token = '';
+    bool useOpenAI = false;
     final approved = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('التفريغ عبر خادمك'),
-      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      content: StatefulBuilder(builder: (context, updateDialog) => SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('سيُرسل التسجيل إلى الخادم الذي تحدده فقط. استخدم خادماً موثوقاً واتصال HTTPS.'),
         TextField(keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الخادم HTTPS'), onChanged: (v) => endpoint = v.trim()),
         const SizedBox(height: 8),
         TextField(obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'رمز الوصول للخادم'), onChanged: (v) => token = v.trim()),
-      ])),
+        SwitchListTile(value: useOpenAI, onChanged: (v) => updateDialog(() => useOpenAI = v), title: const Text('OpenAI — نص فقط'), subtitle: const Text('يتطلب إعداد المفتاح على الخادم. يُرسل التسجيل إلى OpenAI وقد تُحسب رسوم. الحد 25 MB. أوقف الخيار للحصول على توقيتات Whisper.')),
+      ]))),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('أوافق وأرسل التسجيل')),
@@ -162,7 +164,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
     if (approved != true || !mounted) return;
     setState(() => _status = 'جاري رفع الملف ومعالجة الصوت...');
     final result = await TranscriptionService.transcribe(
-      endpoint: endpoint, token: token, file: File(entry.path!),
+      endpoint: endpoint, token: token, file: File(entry.path!), useOpenAI: useOpenAI,
       onProgress: (fraction) { if (mounted) setState(() => _status = fraction >= 1 ? 'اكتمل رفع الملف؛ جاري التفريغ على الخادم...' : 'رفع التسجيل: ${(fraction * 100).floor()}%'); },
     );
     if (!mounted) return;
@@ -173,7 +175,7 @@ class _TranscriptPanelScreenState extends State<TranscriptPanelScreen> {
       _text.text = result.text;
       _format = 'txt';
       _dirty = true;
-      _status = 'اكتمل التفريغ: ${result.segments.length} مقطعاً بتوقيتات. راجع النص قبل المشاركة.';
+      _status = result.segments.isEmpty ? 'اكتمل التفريغ النصي دون توقيتات. راجع النص قبل المشاركة.' : 'اكتمل التفريغ: ${result.segments.length} مقطعاً بتوقيتات. راجع النص قبل المشاركة.';
     });
     _scheduleSave();
   }
