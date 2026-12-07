@@ -74,6 +74,21 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     _key.dispose(); _model.dispose(); _prompt.dispose(); _start.dispose(); _end.dispose();
     super.dispose();
   }
+  Future<void> _pasteCommand() async {
+    if (_busy) return;
+    final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted || _busy) return;
+    final command = clipboard?.text?.trim() ?? '';
+    if (command.isEmpty || command.length > 4096) {
+      setState(() => _answer = 'انسخ أمر مونتاج نصياً صالحاً أولاً.');
+      return;
+    }
+    _prompt.text = command;
+    if (!_prepareArabicCommand(command)) {
+      setState(() => _answer = 'تم لصق الطلب. راجعه قبل إرساله للمساعد.');
+    }
+  }
+
   bool _prepareArabicCommand(String raw) {
     var command = raw.trim().replaceAll(RegExp(r'[أإآ]'), 'ا').replaceAll(RegExp(r'[\u064B-\u065F]'), '');
     const arabic = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹';
@@ -168,6 +183,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       TextField(controller: _model, enabled: !_busy && _provider != 'محلي مجاني', decoration: const InputDecoration(labelText: 'اسم النموذج')),
       OutlinedButton(onPressed: _busy ? null : () => _send(true), child: const Text('اختبار الاتصال')),
       TextField(controller: _prompt, enabled: !_busy, maxLines: 5, decoration: const InputDecoration(labelText: 'اطلب وصفًا أو اكتب أمر مونتاج بالعربية')),
+      OutlinedButton.icon(onPressed: _busy ? null : _pasteCommand, icon: const Icon(Icons.content_paste), label: const Text('استقبال أمر من الحافظة')),
       FilledButton(onPressed: _busy ? null : () => _send(false), child: const Text('إرسال للمساعد')),
       if (_busy) const LinearProgressIndicator(),
       SelectableText(_answer),
