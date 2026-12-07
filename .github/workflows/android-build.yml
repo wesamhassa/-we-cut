@@ -99,6 +99,26 @@ jobs:
       - name: Check project library
         run: dart run tests/transcript_library_check.dart
 
+      - name: Install Android NDK with retry
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          version=28.2.13676358
+          for attempt in 1 2 3; do
+            if [ -f "$sdk_root/ndk/$version/source.properties" ] && [ -x "$sdk_root/ndk/$version/ndk-build" ]; then
+              exit 0
+            fi
+            rm -rf "$sdk_root/ndk/$version"
+            if sdkmanager --install "ndk;$version" && [ -f "$sdk_root/ndk/$version/source.properties" ] && [ -x "$sdk_root/ndk/$version/ndk-build" ]; then
+              exit 0
+            fi
+            echo "::warning::NDK installation attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 15))"; fi
+          done
+          echo "::error::Android NDK installation failed after three attempts"
+          exit 1
+
       - name: Build release APK
         run: flutter build apk --release
 
