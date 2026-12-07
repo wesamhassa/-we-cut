@@ -101,6 +101,34 @@ class _AccountScreenState extends State<AccountScreen> {
     } finally { client.close(force: true); }
   }
 
+  List<Map<String, dynamic>> _commands = [];
+  bool _commandsLoaded = false;
+
+  Future<void> _loadCommands() async {
+    if (_busy || _accessToken == null) return;
+    setState(() { _busy = true; _commands = []; _commandsLoaded = false; _status = ''; });
+    try {
+      final data = await AccountScreen.pendingCommands();
+      if (data is! List) throw const FormatException();
+      if (!mounted || _accessToken == null) return;
+      setState(() {
+        _commands = data.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _commandsLoaded = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'تعذر جلب الأوامر. تحقق من الاتصال والجلسة.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _operationLabel(dynamic operation) => const {
+    'trim_audio': 'قص الصوت',
+    'trim_video': 'قص الفيديو',
+    'extract_audio': 'استخراج الصوت',
+    'compress_video': 'ضغط الفيديو',
+  }[operation] ?? 'أمر غير مدعوم';
+
   @override
   void dispose() {
     _client?.close(force: true);
@@ -119,8 +147,28 @@ class _AccountScreenState extends State<AccountScreen> {
       if (_accessToken == null) ...[
         FilledButton(onPressed: _busy ? null : () => _authenticate(false), child: const Text('تسجيل الدخول')),
         OutlinedButton(onPressed: _busy ? null : () => _authenticate(true), child: const Text('إنشاء حساب')),
-      ] else
-        OutlinedButton(onPressed: () => setState(() { _accessToken = null; _status = 'تم إنهاء الجلسة المحلية.'; }), child: const Text('إنهاء الجلسة المحلية')),
+      ] else ...[
+        OutlinedButton(onPressed: _busy ? null : () => setState(() { _accessToken = null; _commands = []; _commandsLoaded = false; _status = 'تم إنهاء الجلسة المحلية.'; }), child: const Text('إنهاء الجلسة المحلية')),
+        const Divider(),
+        const Text('الأوامر الذكية الواردة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
+        const Text('عرض للمراجعة فقط. لن ينفذ التطبيق أي أمر أو يرفع أي ملف تلقائياً.'),
+        FilledButton.icon(onPressed: _busy ? null : _loadCommands, icon: const Icon(Icons.refresh), label: const Text('جلب الأوامر')),
+        if (_commandsLoaded && _commands.isEmpty) const Text('لا توجد أوامر معلقة.'),
+        for (final command in _commands)
+          Card(child: ListTile(
+            title: Text(_operationLabel(command['operation'])),
+            subtitle: Text('انتهاء الصلاحية: ${command['expires_at'] ?? '-'}'),
+            trailing: const Icon(Icons.visibility),
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(_operationLabel(command['operation'])),
+                content: SingleChildScrollView(child: SelectableText(const JsonEncoder.withIndent('  ').convert(command['parameters']))),
+                actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))],
+              ),
+            ),
+          )),
+      ],
       if (_busy) const LinearProgressIndicator(),
       Text(_status),
     ]),
