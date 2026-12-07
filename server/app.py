@@ -43,7 +43,7 @@ def infer_openai(path, extension):
     if Path(path).stat().st_size > 25_000_000:
         raise HTTPException(413, "OpenAI audio exceeds 25 MB")
     boundary = secrets.token_hex(24)
-    fields = {"model": "gpt-transcribe", "language": "ar"}
+    fields = {"model": "gpt-transcribe", "languages[]": "ar"}
     body = bytearray()
     for name, value in fields.items():
         body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())

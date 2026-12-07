@@ -89,7 +89,9 @@ class ServerTests(unittest.TestCase):
             request = call.call_args.args[0]
             self.assertEqual(request.full_url, "https://api.openai.com/v1/audio/transcriptions")
             self.assertEqual(request.get_header("Authorization"), "Bearer test-only")
-            self.assertIn(b"gpt-transcribe", request.data)
+            self.assertIn(b'name="model"\r\n\r\ngpt-transcribe\r\n', request.data)
+            self.assertIn(b'name="languages[]"\r\n\r\nar\r\n', request.data)
+            self.assertNotIn(b'name="language"', request.data)
             self.assertIn(b'filename="audio.wav"', request.data)
             local.assert_not_called()
 
