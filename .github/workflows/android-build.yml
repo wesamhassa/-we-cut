@@ -153,8 +153,18 @@ jobs:
             exit 0
           fi
           umask 077
-          printf '%s' "$WECUT_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/wecut-release.jks"
-          keytool -list -keystore "$RUNNER_TEMP/wecut-release.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" >/dev/null
+          if ! printf '%s' "$WECUT_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/wecut-release.jks"; then
+            echo "::error::Invalid Base64 keystore secret."
+            exit 1
+          fi
+          if ! keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/wecut-release.jks" -storepass:env WECUT_KEYSTORE_PASSWORD >/dev/null 2>&1; then
+            echo "::error::Cannot open PKCS12 keystore. Check Base64 content and store password."
+            exit 1
+          fi
+          if ! keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/wecut-release.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Signing alias not found. Check WECUT_KEY_ALIAS."
+            exit 1
+          fi
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Compare published APK signing certificates
@@ -190,7 +200,7 @@ jobs:
           test -x "$signer"
           apk="build/app/outputs/flutter-apk/app-release.apk"
           if [ "$SIGNING_CONFIGURED" = true ]; then
-            "$signer" sign --ks "$RUNNER_TEMP/wecut-release.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$apk.signed.apk" "$apk"
+            "$signer" sign --ks-type PKCS12 --ks "$RUNNER_TEMP/wecut-release.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$apk.signed.apk" "$apk"
             mv "$apk.signed.apk" "$apk"
           fi
           "$signer" verify --verbose --print-certs "$apk"
@@ -218,7 +228,7 @@ jobs:
           test -x "$signer"
           apk="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
           if [ "$SIGNING_CONFIGURED" = true ]; then
-            "$signer" sign --ks "$RUNNER_TEMP/wecut-release.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$apk.signed.apk" "$apk"
+            "$signer" sign --ks-type PKCS12 --ks "$RUNNER_TEMP/wecut-release.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$apk.signed.apk" "$apk"
             mv "$apk.signed.apk" "$apk"
           fi
           "$signer" verify --verbose --print-certs "$apk"
