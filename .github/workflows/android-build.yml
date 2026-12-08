@@ -185,7 +185,14 @@ jobs:
           done
 
       - name: Build release APK
-        run: flutter build apk --release --build-number="$GITHUB_RUN_NUMBER"
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if flutter build apk --release --build-number="$GITHUB_RUN_NUMBER"; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 60))"; fi
+          done
+          exit 1
 
       - name: Sign and verify universal APK
         env:
@@ -213,7 +220,14 @@ jobs:
           if-no-files-found: error
 
       - name: Build ARM64 APK
-        run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$GITHUB_RUN_NUMBER"
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$GITHUB_RUN_NUMBER"; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 60))"; fi
+          done
+          exit 1
 
       - name: Sign and verify ARM64 APK
         env:
