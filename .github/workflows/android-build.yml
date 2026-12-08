@@ -61,6 +61,12 @@ jobs:
               ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
               ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
               ET.SubElement(f, "data", {ns+"mimeType":mime})
+          callback = ET.SubElement(activity, "intent-filter")
+          ET.SubElement(callback, "action", {ns+"name":"android.intent.action.VIEW"})
+          for category in ("DEFAULT", "BROWSABLE"):
+              ET.SubElement(callback, "category", {ns+"name":"android.intent.category."+category})
+          ET.SubElement(callback, "data", {ns+"scheme":"com.wecut.app", ns+"host":"login-callback"})
+          ET.SubElement(activity, "meta-data", {ns+"name":"flutter_deeplinking_enabled", ns+"value":"false"})
           tree.write(p, encoding="utf-8", xml_declaration=True)
           PY
 

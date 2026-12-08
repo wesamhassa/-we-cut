@@ -1,9 +1,25 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart' show LaunchMode;
 
 class AccountScreen extends StatefulWidget {
   static final sessionChanges = ValueNotifier<bool>(false);
+  static Future<void> initializeAuth() async {
+    await Supabase.initialize(
+      url: 'https://nrzeexrnnrqqudxuphnt.supabase.co',
+      publishableKey: _AccountScreenState._publishable,
+      authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.pkce),
+    );
+    final auth = Supabase.instance.client.auth;
+    _AccountScreenState._sessionToken = auth.currentSession?.accessToken;
+    sessionChanges.value = signedIn;
+    auth.onAuthStateChange.listen((event) {
+      _AccountScreenState._sessionToken = event.session?.accessToken;
+      sessionChanges.value = signedIn;
+    }, onError: (Object error) { /* Network errors must not crash the app. */ });
+  }
   final bool gateway;
   static bool get signedIn => _AccountScreenState._sessionToken != null;
   static Future<dynamic> cloudRequest(String method, {Map<String, dynamic>? body}) => _AccountScreenState.cloudRequest(method, body: body);
@@ -23,10 +39,7 @@ class _AccountScreenState extends State<AccountScreen> {
   String _status = '';
   static String? _sessionToken;
   String? get _accessToken => _sessionToken;
-  set _accessToken(String? value) {
-    _sessionToken = value;
-    AccountScreen.sessionChanges.value = value != null;
-  }
+
   HttpClient? _client;
 
   Future<void> _resendConfirmation() async {
@@ -59,39 +72,41 @@ class _AccountScreenState extends State<AccountScreen> {
     }
   }
 
+  Future<void> _googleSignIn() async {
+    if (_busy || _accessToken != null) return;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      final opened = await Supabase.instance.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: 'com.wecut.app://login-callback',
+        authScreenLaunchMode: LaunchMode.externalApplication,
+        queryParams: {'prompt': 'select_account'},
+      );
+      if (mounted) setState(() => _status = opened
+          ? 'أكمل تسجيل الدخول في المتصفح ثم عد إلى التطبيق.'
+          : 'تعذر فتح المتصفح. حاول مرة أخرى.');
+    } catch (_) {
+      if (mounted) setState(() => _status = 'تعذر بدء تسجيل الدخول باستخدام Google.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _signOut() async {
     if (_busy) return;
-    final token = _accessToken;
-    if (token == null) return;
     setState(() => _busy = true);
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-    _client = client;
-    var revoked = false;
     try {
-      final request = await client.postUrl(Uri.parse('$_base/logout?scope=local'));
-      request.followRedirects = false;
-      request.headers.set('apikey', _publishable);
-      request.headers.set('Authorization', 'Bearer $token');
-      final response = await request.close().timeout(const Duration(seconds: 15));
-      revoked = response.statusCode >= 200 && response.statusCode < 300;
+      await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+      if (mounted) setState(() {
+        _commands = [];
+        _commandsLoaded = false;
+        _password.clear();
+        _status = 'تم تسجيل الخروج.';
+      });
     } catch (_) {
-      // Local logout still works offline.
+      if (mounted) setState(() => _status = 'تعذر تسجيل الخروج. حاول مرة أخرى.');
     } finally {
-      client.close(force: true);
-      _client = null;
-      if (mounted) {
-        setState(() {
-          _commands = [];
-          _commandsLoaded = false;
-          _password.clear();
-          _busy = false;
-          _status = revoked ? 'تم تسجيل الخروج.' : 'تم تسجيل الخروج محلياً؛ تعذر تأكيد إنهاء الجلسة على الخادم.';
-          if (_accessToken == token) _accessToken = null;
-        });
-      } else if (_sessionToken == token) {
-        _sessionToken = null;
-        AccountScreen.sessionChanges.value = false;
-      }
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -104,39 +119,18 @@ class _AccountScreenState extends State<AccountScreen> {
       return;
     }
     setState(() { _busy = true; _status = ''; });
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-    _client = client;
     try {
-      final request = await client.postUrl(Uri.parse(_base + (signup ? '/signup' : '/token?grant_type=password')));
-      request.followRedirects = false;
-      request.headers.set('apikey', _publishable);
-      request.headers.contentType = ContentType.json;
-      request.write(jsonEncode({'email': email, 'password': password}));
-      final response = await request.close().timeout(const Duration(seconds: 30));
-      final bytes = <int>[];
-      await for (final chunk in response.timeout(const Duration(seconds: 20))) {
-        if (bytes.length + chunk.length > 1048576) throw const FormatException();
-        bytes.addAll(chunk);
-      }
-      if (!mounted) return;
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final message = response.statusCode == 429 ? 'محاولات كثيرة. حاول لاحقاً.' : 'تعذر التسجيل أو الدخول. تحقق من البيانات وتأكيد البريد، أو حاول لاحقاً.';
-        setState(() => _status = message);
-        return;
-      }
-      final data = jsonDecode(utf8.decode(bytes));
-      final token = data is Map ? data['access_token'] : null;
-      if (!signup && (token is! String || token.isEmpty)) throw const FormatException();
-      setState(() {
-        _accessToken = token is String && token.isNotEmpty ? token : null;
-        _status = _accessToken != null ? 'تم تسجيل الدخول حتى إغلاق التطبيق أو انتهاء الجلسة.' : 'إذا كان التسجيل متاحاً، راجع بريدك للتأكيد ثم سجل الدخول.';
+      final auth = Supabase.instance.client.auth;
+      final result = signup
+          ? await auth.signUp(email: email, password: password)
+          : await auth.signInWithPassword(email: email, password: password);
+      if (mounted) setState(() {
+        _status = result.session != null ? 'تم تسجيل الدخول.' : 'راجع بريدك للتأكيد ثم سجل الدخول.';
         _password.clear();
       });
     } catch (_) {
-      if (mounted) setState(() => _status = 'تعذر الاتصال بخدمة الحساب.');
+      if (mounted) setState(() => _status = 'تعذر التسجيل أو الدخول. تحقق من البيانات وتأكيد البريد.');
     } finally {
-      client.close(force: true);
-      _client = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -224,8 +218,17 @@ class _AccountScreenState extends State<AccountScreen> {
         const Center(child: Text('مرحباً بك في استوديو المونتاج')),
         const SizedBox(height: 24),
       ],
-      Text(widget.gateway ? 'سجل الدخول بالبريد الإلكتروني وكلمة المرور أو أنشئ حساباً جديداً.' : 'جلسة الحساب مؤقتة داخل التطبيق، ولا يتم رفع ملفاتك تلقائياً.'),
+      Text(widget.gateway ? 'سجل الدخول باستخدام Google أو البريد الإلكتروني، أو أنشئ حساباً جديداً.' : 'يمكنك تسجيل الخروج من حسابك، ولا يتم رفع ملفاتك تلقائياً.'),
       const SizedBox(height: 16),
+      if (_accessToken == null) ...[
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _googleSignIn,
+          icon: const Text('G', style: TextStyle(color: Color(0xFF4285F4), fontSize: 24, fontWeight: FontWeight.bold)),
+          label: const Text('المتابعة باستخدام Google'),
+        ),
+        const Center(child: Text('أو')),
+        const SizedBox(height: 12),
+      ],
       TextField(controller: _email, enabled: !_busy && _accessToken == null, keyboardType: TextInputType.emailAddress, autocorrect: false, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
       const SizedBox(height: 12),
       TextField(controller: _password, enabled: !_busy && _accessToken == null, obscureText: !_showPassword, autocorrect: false, enableSuggestions: false, decoration: InputDecoration(labelText: 'كلمة المرور', suffixIcon: IconButton(tooltip: _showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: _busy ? null : () => setState(() => _showPassword = !_showPassword), icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility)))),

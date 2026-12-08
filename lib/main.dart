@@ -7,7 +7,7 @@ import 'screens/audio_panel_screen.dart';
 import 'screens/video_panel_screen.dart';
 import 'screens/link_download_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   SystemChrome.setSystemUIOverlayStyle(
@@ -17,6 +17,7 @@ void main() {
     ),
   );
 
+  await AccountScreen.initializeAuth();
   runApp(const WeCutApp());
 }
 
