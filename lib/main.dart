@@ -36,6 +36,7 @@ class _WeCutAppState extends State<WeCutApp> {
   void initState() {
     super.initState();
     AccountScreen.sessionChanges.addListener(_sessionChanged);
+    AccountScreen.guestChanges.addListener(_sessionChanged);
     _share.setMethodCallHandler((call) async {
       if (call.method == 'available') await _receive();
     });
@@ -47,7 +48,7 @@ class _WeCutAppState extends State<WeCutApp> {
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (!AccountScreen.signedIn) {
+      if (!AccountScreen.canEdit) {
         _navigator.currentState?.popUntil((route) => route.isFirst);
       } else {
         _receive();
@@ -56,11 +57,11 @@ class _WeCutAppState extends State<WeCutApp> {
   }
 
   Future<void> _receive() async {
-    if (_receiving || !AccountScreen.signedIn) return;
+    if (_receiving || !AccountScreen.canEdit) return;
     _receiving = true;
     try {
       final media = await _share.invokeMapMethod<String, dynamic>('receive');
-      if (!mounted || !AccountScreen.signedIn || media == null) return;
+      if (!mounted || !AccountScreen.canEdit || media == null) return;
       final link = media['url'] as String?;
       if (link != null) {
         _navigator.currentState?.push(MaterialPageRoute<void>(
@@ -87,6 +88,7 @@ class _WeCutAppState extends State<WeCutApp> {
   @override
   void dispose() {
     AccountScreen.sessionChanges.removeListener(_sessionChanged);
+    AccountScreen.guestChanges.removeListener(_sessionChanged);
     _share.setMethodCallHandler(null);
     super.dispose();
   }
@@ -150,7 +152,7 @@ class _WeCutAppState extends State<WeCutApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: AccountScreen.signedIn ? const HomeScreen() : const AccountScreen(gateway: true),
+      home: AccountScreen.canEdit ? const HomeScreen() : const AccountScreen(gateway: true),
     );
   }
 }
