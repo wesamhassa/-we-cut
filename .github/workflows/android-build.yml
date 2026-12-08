@@ -137,8 +137,63 @@ jobs:
           echo "::error::Android NDK installation failed after three attempts"
           exit 1
 
+      - name: Configure persistent release signing
+        id: signing
+        env:
+          WECUT_KEYSTORE_BASE64: ${{ secrets.WECUT_KEYSTORE_BASE64 }}
+          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
+          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
+          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$WECUT_KEYSTORE_BASE64" ] || [ -z "$WECUT_KEYSTORE_PASSWORD" ] || [ -z "$WECUT_KEY_ALIAS" ] || [ -z "$WECUT_KEY_PASSWORD" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Persistent signing secrets missing. Build is for testing only; public release is blocked."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$WECUT_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/wecut-release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/wecut-release.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" >/dev/null
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Compare published APK signing certificates
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$signer"
+          for version in 191 192; do
+            dir="$RUNNER_TEMP/wecut-cert-$version"
+            mkdir -p "$dir"
+            gh release download "android-build-$version-1" --repo "$GITHUB_REPOSITORY" --pattern WE-CUT-ARM64.apk --dir "$dir"
+            echo "Build $version signing certificate:"
+            "$signer" verify --verbose --print-certs "$dir/WE-CUT-ARM64.apk"
+          done
+
       - name: Build release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --build-number="$GITHUB_RUN_NUMBER"
+
+      - name: Sign and verify universal APK
+        env:
+          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
+          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
+          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
+          SIGNING_CONFIGURED: ${{ steps.signing.outputs.configured }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$signer"
+          apk="build/app/outputs/flutter-apk/app-release.apk"
+          if [ "$SIGNING_CONFIGURED" = true ]; then
+            "$signer" sign --ks "$RUNNER_TEMP/wecut-release.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$apk.signed.apk" "$apk"
+            mv "$apk.signed.apk" "$apk"
+          fi
+          "$signer" verify --verbose --print-certs "$apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -148,7 +203,25 @@ jobs:
           if-no-files-found: error
 
       - name: Build ARM64 APK
-        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+        run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$GITHUB_RUN_NUMBER"
+
+      - name: Sign and verify ARM64 APK
+        env:
+          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
+          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
+          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
+          SIGNING_CONFIGURED: ${{ steps.signing.outputs.configured }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$signer"
+          apk="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          if [ "$SIGNING_CONFIGURED" = true ]; then
+            "$signer" sign --ks "$RUNNER_TEMP/wecut-release.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$apk.signed.apk" "$apk"
+            mv "$apk.signed.apk" "$apk"
+          fi
+          "$signer" verify --verbose --print-certs "$apk"
 
       - name: Validate ARM64 APK
         run: |
@@ -172,7 +245,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish direct ARM64 download
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -181,4 +254,4 @@ jobs:
           cd release
           sha256sum WE-CUT-ARM64.apk > WE-CUT-ARM64.apk.sha256
           TAG="android-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$TAG" WE-CUT-ARM64.apk WE-CUT-ARM64.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WE CUT Android ARM64 build ${GITHUB_RUN_NUMBER}" --notes "ARM64-only APK. Install directly without extracting ZIP. CI build; device testing not implied." --latest=false
+          gh release create "$TAG" WE-CUT-ARM64.apk WE-CUT-ARM64.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WE CUT Android ARM64 build ${GITHUB_RUN_NUMBER}" --notes "ARM64-only APK. Install directly without extracting ZIP. Persistent release signing; device testing not implied." --latest=false
