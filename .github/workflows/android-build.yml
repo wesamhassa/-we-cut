@@ -244,6 +244,10 @@ jobs:
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
 
+      - name: Clean up signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/wecut-release.jks"
+
       - name: Publish direct ARM64 download
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.signing.outputs.configured == 'true'
         env:
