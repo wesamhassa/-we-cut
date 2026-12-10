@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main, design/modern-we-cut-ui]
+    branches: [main, design/modern-we-cut-ui, fix/flow-direct-download, feature/design-audio-studio]
   pull_request:
     branches: [main]
   workflow_dispatch:

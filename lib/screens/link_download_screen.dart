@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'video_panel_screen.dart';
 import 'audio_panel_screen.dart';
 import '../services/ffmpeg_service.dart';
@@ -56,17 +55,6 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
          host == 'labs.google');
   }
 
-  Future<void> _openFlow() async {
-    final uri = Uri.tryParse(_url.text.trim());
-    if (uri == null || !_isFlow(uri)) return;
-    try {
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (mounted && !opened) setState(() => _message = 'تعذر فتح Google Flow');
-    } catch (_) {
-      if (mounted) setState(() => _message = 'تعذر فتح Google Flow');
-    }
-  }
-
   Future<HttpClientResponse> _flowMedia(HttpClient client, Uri uri, HttpClientResponse response) async {
     final bytes = <int>[];
     await for (final chunk in response.timeout(const Duration(seconds: 30))) {
@@ -81,19 +69,37 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
         .replaceAll(r'\u002F', '/')
         .replaceAll(r'\u0026', '&')
         .replaceAll(r'\u003d', '=')
+        .replaceAll(r'\u003D', '=')
+        .replaceAll(r'\u003F', '?')
+        .replaceAll(r'\u003f', '?')
+        .replaceAll(r'\u002f', '/')
+        .replaceAll(r'\u003A', ':')
+        .replaceAll(r'\u003a', ':')
         .replaceAll('&amp;', '&');
     final urls = RegExp(r"""https://[^"'\s<>\\]+""", caseSensitive: false).allMatches(html);
     final candidates = <Uri>{};
+    // Shared media URLs may be signed and have no filename extension.
+    final extensionless = <Uri>{};
     for (final match in urls) {
       final candidate = Uri.tryParse(match.group(0)!);
       if (candidate == null || !_isGoogleMedia(candidate)) continue;
       if (candidate.path.toLowerCase().endsWith('.mp4') ||
           candidate.path.toLowerCase().endsWith('.webm')) {
-        candidates.add(candidate);
+        if (candidates.length < 16) candidates.add(candidate);
+      } else {
+        final host = candidate.host.toLowerCase();
+        final path = candidate.path.toLowerCase();
+        final query = candidate.query.toLowerCase();
+        if (extensionless.length < 16 &&
+            (host.endsWith('.googlevideo.com') ||
+             (host == 'storage.googleapis.com' && candidate.query.isNotEmpty) ||
+             path.contains('video') || query.contains('video%2f') ||
+             query.contains('video/'))) {
+          extensionless.add(candidate);
+        }
       }
-      if (candidates.length >= 8) break;
     }
-    for (final candidate in candidates) {
+    for (final candidate in {...candidates, ...extensionless}) {
       if (_cancelled) throw const HttpException('تم الإلغاء');
       try {
         var next = candidate;
@@ -103,6 +109,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
           req.followRedirects = false;
           req.headers.set(HttpHeaders.refererHeader, uri.toString());
           req.headers.set(HttpHeaders.acceptHeader, 'video/*');
+          req.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36');
           final res = await req.close().timeout(const Duration(seconds: 20));
           final mime = res.headers.contentType?.mimeType ?? '';
           if (res.statusCode == 200 && mime.startsWith('video/')) return res;
@@ -120,7 +127,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
         if (_cancelled) rethrow;
       }
     }
-    throw const FormatException('لم يظهر ملف فيديو عام مباشر. افتح Google Flow ونزّل الفيديو رسميًا ثم شاركه مع WE CUT.');
+    throw const FormatException('لم يظهر ملف فيديو عام متاح للتنزيل المباشر. تحقق من صلاحية رابط المشاركة وإذن التنزيل.');
   }
 
   Future<void> _download() async {
@@ -149,7 +156,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
             ['text/html', 'application/xhtml+xml'].contains(response.headers.contentType?.mimeType)) {
           response = await _flowMedia(client, uri, response);
         } else if (response.statusCode != 200) {
-          throw const FormatException('تعذر الوصول إلى رابط Google Flow. استخدم التنزيل الرسمي من الصفحة.');
+          throw const FormatException('تعذر الوصول إلى رابط Google Flow. تحقق من صلاحية المشاركة وإذن الوصول.');
         }
       }
       if ((host == 'pin.it' || host == 'pinterest.com' || host.endsWith('.pinterest.com')) &&
@@ -321,8 +328,6 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
         if (_client != null) OutlinedButton(onPressed: () { _cancelled = true; _client?.close(force: true); }, child: const Text('إلغاء التحميل')),
       ],
       Text(_message),
-      if (!_busy && _isFlow(Uri.tryParse(_url.text.trim()) ?? Uri()))
-        OutlinedButton.icon(onPressed: _openFlow, icon: const Icon(Icons.open_in_browser), label: const Text('فتح Google Flow للتنزيل الرسمي')),
       if (_file != null && !_busy) ...[
         FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VideoPanelScreen(sharedPath: _file!.path))), icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة وتحرير الفيديو')),
         OutlinedButton.icon(onPressed: _extract, icon: const Icon(Icons.audio_file), label: const Text('استخراج MP3 وتحريره')),
