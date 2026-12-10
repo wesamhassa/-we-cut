@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -27,7 +28,7 @@ class DesignAudioScreen extends StatefulWidget {
   @override
   State<DesignAudioScreen> createState() => _DesignAudioScreenState();
 }
-class _DesignAudioScreenState extends State<DesignAudioScreen> {
+class _DesignAudioScreenState extends State<DesignAudioScreen> with WidgetsBindingObserver {
   final _canvas = GlobalKey();
   final _layers = <_Layer>[];
   final _tracks = <_Track>[];
@@ -41,8 +42,102 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
   bool _busy = false, _mix = true;
   File? _result;
   String _message = '';
+  bool _restoring = true;
+  Timer? _saveTimer;
+  Future<void> _saveQueue = Future<void>.value();
+  String? _lastSnapshot;
+  String _saveStatus = 'استعادة المسودة…';
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _restoreDraft();
+  }
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    if (!_restoring) {
+      _saveTimer?.cancel();
+      _saveTimer = Timer(const Duration(milliseconds: 600), _flushDraft);
+    }
+  }
+  Future<Directory> _draftDir() async {
+    final docs = await getApplicationDocumentsDirectory();
+    return Directory('${docs.path}/WE_CUT/design_draft').create(recursive: true);
+  }
+  String _snapshot() => jsonEncode({
+    'version': 1, 'ratio': _ratio, 'background': _background.toARGB32(),
+    'textColor': _textColor.toARGB32(), 'textSize': _textSize, 'bold': _bold,
+    'caption': _caption.text, 'mix': _mix,
+    'layers': [for (final l in _layers) {'path': l.path, 'x': l.x, 'y': l.y, 'size': l.size, 'opacity': l.opacity, 'angle': l.angle, 'fill': l.fill}],
+    'tracks': [for (final t in _tracks) {'path': t.path, 'volume': t.volume, 'start': t.start, 'end': t.end, 'delay': t.delay}],
+  });
+  void _flushDraft() {
+    if (_restoring) return;
+    _saveTimer?.cancel();
+    final snapshot = _snapshot();
+    if (snapshot == _lastSnapshot) return;
+    _lastSnapshot = snapshot;
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        final dir = await _draftDir();
+        final temp = File('${dir.path}/draft.json.tmp');
+        await temp.writeAsString(snapshot, flush: true);
+        await temp.rename('${dir.path}/draft.json');
+        if (mounted) super.setState(() => _saveStatus = 'تم الحفظ التلقائي');
+      } catch (_) {
+        if (_lastSnapshot == snapshot) _lastSnapshot = null;
+        if (mounted) super.setState(() => _saveStatus = 'تعذر الحفظ التلقائي؛ أعد المحاولة');
+      }
+    });
+  }
+  Future<void> _restoreDraft() async {
+    try {
+      final dir = await _draftDir();
+      final file = File('${dir.path}/draft.json');
+      if (await file.exists()) {
+        final d = jsonDecode(await file.readAsString()) as Map<String,dynamic>;
+        if (d['version'] != 1) throw const FormatException('Unknown draft version');
+        double n(dynamic v) => (v as num).toDouble();
+        final layers = <_Layer>[];
+        final tracks = <_Track>[];
+        for (final l in (d['layers'] as List).take(30)) {
+          final path = l['path'] as String;
+          if (!await File(path).exists()) throw const FormatException('Missing image');
+          layers.add(_Layer(path)..x = n(l['x'])..y = n(l['y'])..size = n(l['size'])..opacity = n(l['opacity'])..angle = n(l['angle'])..fill = l['fill'] == true);
+        }
+        for (final t in (d['tracks'] as List).take(12)) {
+          final path = t['path'] as String;
+          if (!await File(path).exists()) throw const FormatException('Missing audio');
+          tracks.add(_Track(path)..volume = n(t['volume'])..start = n(t['start'])..end = n(t['end'])..delay = n(t['delay']));
+        }
+        if (!mounted) return;
+        super.setState(() {
+          _layers.addAll(layers); _tracks.addAll(tracks);
+          _ratio = n(d['ratio']); _background = Color(d['background'] as int);
+          _textColor = Color(d['textColor'] as int); _textSize = n(d['textSize']);
+          _bold = d['bold'] == true; _caption.text = d['caption'] as String;
+          _mix = d['mix'] == true; _saveStatus = 'تم استعادة المسودة المحفوظة';
+        });
+        _lastSnapshot = _snapshot();
+      } else if (mounted) {
+        super.setState(() => _saveStatus = 'الحفظ التلقائي مفعّل');
+      }
+    } catch (_) {
+      if (mounted) super.setState(() => _saveStatus = 'تعذر استعادة المسودة؛ لم يتم حذفها');
+    } finally {
+      if (mounted) super.setState(() => _restoring = false);
+    }
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused || state == AppLifecycleState.detached) _flushDraft();
+  }
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _flushDraft();
+    _saveTimer?.cancel();
     _player.dispose();
     _caption.dispose();
     super.dispose();
@@ -53,10 +148,20 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
       final result = await FilePicker.platform.pickFiles(
         type: audio ? FileType.audio : FileType.image, allowMultiple: true);
       if (!mounted || result == null) return;
+      final dir = await _draftDir();
+      final assets = await Directory('${dir.path}/assets').create(recursive: true);
+      final paths = <String>[];
+      final capacity = audio ? 12 - _tracks.length : 30 - _layers.length;
+      for (final file in result.files.take(capacity)) {
+        final source = file.path;
+        if (source == null) continue;
+        final ext = (file.extension ?? '').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+        final target = '${assets.path}/asset_${DateTime.now().microsecondsSinceEpoch}_${paths.length}.$ext';
+        paths.add((await File(source).copy(target)).path);
+      }
+      if (!mounted) return;
       setState(() {
-        for (final file in result.files) {
-          final path = file.path;
-          if (path == null) continue;
+        for (final path in paths) {
           if (audio && _tracks.length < 12) {
             _tracks.add(_Track(path));
           } else if (!audio && _layers.length < 30) {
@@ -275,8 +380,11 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('استوديو التصميم والصوت')),
-    body: ListView(padding: const EdgeInsets.all(12), children: [
+    body: _restoring ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(12), children: [
+      ListTile(leading: const Icon(Icons.save_outlined), title: Text(_saveStatus), trailing: IconButton(icon: const Icon(Icons.save), onPressed: _flushDraft)),
       Wrap(spacing: 8, children: [
+        OutlinedButton.icon(onPressed: _busy ? null : _saveProject, icon: const Icon(Icons.save), label: const Text('حفظ مشروع مستقل')),
+        OutlinedButton.icon(onPressed: _busy ? null : _openProject, icon: const Icon(Icons.folder_open), label: const Text('فتح مشروع')),
         FilledButton.icon(onPressed: _busy ? null : () => _pick(false), icon: const Icon(Icons.add_photo_alternate), label: const Text('إضافة صور')),
         FilledButton.icon(onPressed: _busy ? null : () => _pick(true), icon: const Icon(Icons.library_music), label: const Text('إضافة صوتيات')),
       ]),
