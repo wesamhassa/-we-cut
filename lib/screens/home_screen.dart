@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'video_panel_screen.dart';
+import 'design_audio_screen.dart';
 import 'link_download_screen.dart';
 import 'publish_screen.dart';
 import 'ai_assistant_screen.dart';
@@ -89,6 +90,8 @@ class HomeScreen extends StatelessWidget {
                       style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
                     ),
                     const SizedBox(height: 16),
+                    _PanelCard(icon: Icons.design_services, title: 'استوديو التصميم والصوت', subtitle: 'صور متعددة وطبقات ونصوص ودمج الصوتيات', tags: const ['PNG', 'MP4', 'صوتيات متعددة'], destination: const DesignAudioScreen()),
+                    const SizedBox(height: 12),
                     _PanelCard(
                       icon: Icons.movie_filter_rounded,
                       title: 'استوديو الفيديو',
