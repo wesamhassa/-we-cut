@@ -25,36 +25,49 @@ class HomeScreen extends StatelessWidget {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final info = await PackageInfo.fromPlatform();
-      final request = await client.getUrl(Uri.parse('https://api.github.com/repos/wesamhassa/-we-cut/releases/latest'));
+      final current = int.tryParse(info.buildNumber);
+      if (current == null) throw const FormatException('رقم البناء غير صالح');
+      final request = await client.getUrl(Uri.parse('https://api.github.com/repos/wesamhassa/-we-cut/releases?per_page=30'));
       request.headers.set('Accept', 'application/vnd.github+json');
+      request.headers.set('User-Agent', 'WE-CUT-Android');
       final response = await request.close().timeout(const Duration(seconds: 20));
-      if (response.statusCode == 404) {
-        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يوجد إصدار منشور متاح للتحديث حالياً')));
-        return;
-      }
       if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
-      final data = jsonDecode(await response.transform(utf8.decoder).join()) as Map<String, dynamic>;
-      List<int> version(String v) => v.replaceFirst(RegExp(r'^v'), '').split('+').first.split('.').map(int.parse).toList();
-      final current = version(info.version);
-      final latest = version(data['tag_name'] as String);
-      int compare = 0;
-      for (var i = 0; i < 3; i++) {
-        compare = (i < latest.length ? latest[i] : 0).compareTo(i < current.length ? current[i] : 0);
-        if (compare != 0) break;
+      final releases = jsonDecode(await response.transform(utf8.decoder).join()) as List<dynamic>;
+      int latest = current;
+      Uri? download;
+      for (final item in releases) {
+        if (item['draft'] == true || item['prerelease'] == true) continue;
+        final tag = item['tag_name'] as String;
+        final match = RegExp(r'^android-build-([0-9]+)-([0-9]+)$').firstMatch(tag);
+        if (match == null) continue;
+        final number = int.parse(match.group(1)!);
+        if (number <= latest) continue;
+        for (final asset in (item['assets'] as List<dynamic>)) {
+          if (asset['name'] != 'WE-CUT-ARM64.apk' || asset['state'] != 'uploaded') continue;
+          final uri = Uri.tryParse(asset['browser_download_url'] as String);
+          if (uri == null || uri.scheme != 'https' || uri.host != 'github.com' || uri.userInfo.isNotEmpty ||
+              uri.path != '/wesamhassa/-we-cut/releases/download/$tag/WE-CUT-ARM64.apk') continue;
+          latest = number;
+          download = uri;
+          break;
+        }
       }
       if (!context.mounted) return;
-      if (compare <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('أنت تستخدم أحدث إصدار: ${info.version}')));
+      final apk = download;
+      if (apk == null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('لا يوجد تحديث رسمي أحدث من البناء $current')));
         return;
       }
-      final uri = Uri.parse(data['html_url'] as String);
-      if (uri.scheme != 'https' || uri.host != 'github.com' || !uri.path.startsWith('/wesamhassa/-we-cut/releases/')) throw const FormatException('Invalid release URL');
       await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-        title: const Text('تحديث جديد متاح'),
-        content: Text('الإصدار الحالي: ${info.version}\nالإصدار الجديد: ${data['tag_name']}\nحمّل APK من صفحة الإصدار وثبّته فوق النسخة الحالية إذا كان التوقيع مطابقاً.'),
+        title: const Text('تحديث WE CUT متاح'),
+        content: Text('البناء الحالي: $current\nالبناء الجديد: $latest\nتنزيل APK الرسمي مباشرة، ثم افتح الملف لتثبيت التحديث بموافقتك. لا تحذف التطبيق الحالي.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('لاحقاً')),
-          TextButton(onPressed: () async { Navigator.pop(ctx); await launchUrl(uri, mode: LaunchMode.externalApplication); }, child: const Text('فتح صفحة التحديث')),
+          FilledButton(onPressed: () async {
+            Navigator.pop(ctx);
+            final ok = await launchUrl(apk, mode: LaunchMode.externalApplication);
+            if (!ok && context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر بدء التنزيل')));
+          }, child: const Text('تنزيل التحديث')),
         ],
       ));
     } catch (e) {
