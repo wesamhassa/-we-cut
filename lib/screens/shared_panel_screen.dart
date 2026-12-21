@@ -1,4 +1,5 @@
 import 'time_range_dialog.dart';
+import 'timeline_editor_screen.dart';
 import 'professional_export_screen.dart';
 import 'dart:async';
 import 'package:just_audio/just_audio.dart';
@@ -602,139 +603,30 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
     }
   }
 
-  Future<double> _trackDuration(File file, bool video) async {
-    if (video) {
-      final player = VideoPlayerController.file(file);
-      try {
-        await player.initialize();
-        return player.value.duration.inMilliseconds.toDouble();
-      } finally {
-        await player.dispose();
-      }
-    }
-    final player = AudioPlayer();
-    try {
-      return (await player.setFilePath(file.path))?.inMilliseconds.toDouble() ?? 0.0;
-    } finally {
-      await player.dispose();
-    }
-  }
-
   Future<void> _openTimeline() async {
-    final video = _baseVideoFile;
-    final audio = _audioTrackFile;
+    final video = _baseVideoFile, audio = _audioTrackFile;
     if (video == null || audio == null || _isProcessing || _isImporting) return;
     setState(() => _isImporting = true);
     try {
-      final vd = await _trackDuration(video, true);
-      final ad = await _trackDuration(audio, false);
-      if (!mounted) return;
-      if (vd < 200 || ad < 200) throw Exception('مدة أحد المسارين أقصر من 0.2 ثانية.');
-      RangeValues valid(RangeValues? range, double max) {
-        if (range == null || range.start < 0 || range.end > max || range.end - range.start < 200) {
-          return RangeValues(0, max);
-        }
-        return range;
-      }
-      var vr = valid(_videoRange, vd);
-      var ar = valid(_audioRange, ad);
-      final common = vd > ad ? vd : ad;
-      final undo = <(RangeValues, RangeValues)>[];
-      final redo = <(RangeValues, RangeValues)>[];
-      (RangeValues, RangeValues)? gestureStart;
-      void remember((RangeValues, RangeValues) old) {
-        if (old.$1 == vr && old.$2 == ar) return;
-        undo.add(old);
-        redo.clear();
-      }
-      final accepted = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) {
-          Widget track(String label, double duration, RangeValues range, bool isVideo, Color color) {
-            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
-              Text(_rangeLabel(range)),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: LayoutBuilder(builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  return SizedBox(height: 32, child: Stack(children: [
-                    Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(color: Colors.black12, borderRadius: BorderRadius.circular(6)))),
-                    Positioned(left: 0, width: width * duration / common, top: 0, bottom: 0,
-                      child: DecoratedBox(decoration: BoxDecoration(color: color.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(6)))),
-                    Positioned(left: width * range.start / common, width: width * (range.end - range.start) / common, top: 3, bottom: 3,
-                      child: DecoratedBox(decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)))),
-                  ]));
-                }),
-              ),
-              Directionality(textDirection: TextDirection.ltr, child: RangeSlider(
-                min: 0, max: duration, values: range, activeColor: color,
-                onChangeStart: (_) => gestureStart = (vr, ar),
-                onChanged: (next) {
-                  if (next.end - next.start < 200) return;
-                  refresh(() { if (isVideo) { vr = next; } else { ar = next; } });
-                },
-                onChangeEnd: (_) => refresh(() {
-                  final old = gestureStart;
-                  if (old != null) remember(old);
-                  gestureStart = null;
-                }),
-              )),
-              TextButton.icon(icon: const Icon(Icons.timer_outlined), label: const Text('ضبط رقمي دقيق'), onPressed: () async {
-                final next = await editTimeRange(ctx, isVideo ? vr : ar, duration);
-                if (!ctx.mounted || next == null || next.end - next.start < 200 || next.start < 0 || next.end > duration) return;
-                refresh(() {
-                  final old = (vr, ar);
-                  if (isVideo) { vr = next; } else { ar = next; }
-                  remember(old);
-                });
-              }),
-            ]);
-          }
-          return AlertDialog(
-            title: const Text('المحرر الزمني'),
-            content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(
-              mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Text('المساران على مقياس زمني مشترك. حدّد الجزء المستخدم من كل ملف؛ يبدأ الدمج من بداية الجزأين المختارين.'),
-                Directionality(textDirection: TextDirection.ltr, child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  const Text('0:00'),
-                  Text(_rangeLabel(RangeValues(0, common)).split(' — ').last),
-                ])),
-                const SizedBox(height: 8),
-                track('الفيديو', vd, vr, true, Colors.blue.shade600),
-                const Divider(),
-                track('الصوت', ad, ar, false, Colors.teal.shade600),
-                Wrap(alignment: WrapAlignment.center, children: [
-                  IconButton(tooltip: 'تراجع', icon: const Icon(Icons.undo), onPressed: undo.isEmpty ? null : () => refresh(() {
-                    redo.add((vr, ar));
-                    final previous = undo.removeLast(); vr = previous.$1; ar = previous.$2;
-                  })),
-                  IconButton(tooltip: 'إعادة', icon: const Icon(Icons.redo), onPressed: redo.isEmpty ? null : () => refresh(() {
-                    undo.add((vr, ar));
-                    final next = redo.removeLast(); vr = next.$1; ar = next.$2;
-                  })),
-                  TextButton(onPressed: () => refresh(() {
-                    final old = (vr, ar);
-                    vr = RangeValues(0, vd); ar = RangeValues(0, ad); remember(old);
-                  }), child: const Text('إعادة ضبط')),
-                ]),
-              ],
-            ))),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('اعتماد التوقيت')),
-            ],
-          );
-        }),
-      );
-      if (mounted && accepted == true) {
-        _projectChange(() {
-          _videoRange = vr.start == 0 && vr.end == vd ? null : vr;
-          _audioRange = ar.start == 0 && ar.end == ad ? null : ar;
-        });
-      }
+      final result = await Navigator.push<TimelineEditResult>(context,
+        MaterialPageRoute(builder: (_) => TimelineEditorScreen(
+          video: video, audio: audio, initialVideo: _videoRange, initialAudio: _audioRange,
+          audioGain: _audioVolume, keepOriginal: _keepOriginalVideoAudio, originalGain: _originalVideoVolume,
+        )));
+      if (!mounted || result == null) return;
+      final plan = result.plan;
+      _projectChange(() {
+        _videoRange = plan.video.startMs == 0 && plan.video.endMs == result.videoDurationMs
+            ? null : RangeValues(plan.video.startMs.toDouble(), plan.video.endMs.toDouble());
+        _audioRange = plan.audio.startMs == 0 && plan.audio.endMs == result.audioDurationMs
+            ? null : RangeValues(plan.audio.startMs.toDouble(), plan.audio.endMs.toDouble());
+        _audioVolume = plan.audioGain;
+        _keepOriginalVideoAudio = plan.keepOriginal;
+        _originalVideoVolume = plan.originalGain;
+      });
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر فتح المحرر الزمني: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر فتح المحرر الزمني: $e')));
     } finally {
       if (mounted) setState(() => _isImporting = false);
     }
@@ -1005,11 +897,11 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
                     ),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null) ? null : () async { try { await _previewVideo(_baseVideoFile!); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت معاينة الفيديو: $e'))); } }, icon: const Icon(Icons.play_circle_outline), label: const Text('معاينة الفيديو الأصلي')),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _audioTrackFile == null) ? null : () => _previewAudio(_audioTrackFile!), icon: const Icon(Icons.headphones), label: const Text('معاينة الصوت الأصلي')),
-                    OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null || _audioTrackFile == null) ? null : _previewMerge, icon: const Icon(Icons.preview), label: const Text('معاينة الدمج قبل التصدير')),
+                    OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null || _audioTrackFile == null) ? null : _previewMerge, icon: const Icon(Icons.preview), label: const Text('معاينة نتيجة الدمج بعد التجهيز')),
                     FilledButton.icon(
                       onPressed: (_isProcessing || _isImporting || _baseVideoFile == null || _audioTrackFile == null) ? null : _openTimeline,
                       icon: const Icon(Icons.view_timeline_outlined),
-                      label: const Text('المحرر الزمني للفيديو والصوت'),
+                      label: const Text('المحرر الزمني والمعاينة المباشرة'),
                     ),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null) ? null : () => _editMergeRange(true), icon: const Icon(Icons.timer), label: Text('توقيت الفيديو: ${_rangeLabel(_videoRange)}')),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _audioTrackFile == null) ? null : () => _editMergeRange(false), icon: const Icon(Icons.timer), label: Text('توقيت الصوت: ${_rangeLabel(_audioRange)}')),

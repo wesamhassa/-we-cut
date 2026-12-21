@@ -112,6 +112,9 @@ jobs:
             dart run tests/pro_export_plan_check.dart
           fi
 
+      - name: Check two-track preview timing and synchronization
+        run: dart run tests/timeline_preview_check.dart
+
       - name: Build release APK
         run: flutter build apk --release
 
