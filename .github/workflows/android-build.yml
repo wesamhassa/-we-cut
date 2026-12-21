@@ -167,6 +167,14 @@ jobs:
             dart run tests/pro_export_plan_check.dart
           fi
 
+      - name: Check WE CUT watermark and clean source preservation
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/watermark_check.dart --smoke
+          else
+            dart run tests/watermark_check.dart
+          fi
+
       - name: Check two-track preview timing and synchronization
         run: dart run tests/timeline_preview_check.dart
 

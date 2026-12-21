@@ -1,6 +1,8 @@
 package com.wecut.we_cut
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -8,10 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
@@ -45,7 +51,7 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
                                 val audioMime: String?, val fps: Int?)
     private data class Job(val id: String, val input: File, val output: File,
                            val durationMs: Long, val audio: Boolean,
-                           val videoKbps: Int, val audioKbps: Int, val maxEdge: Int,
+                           val videoKbps: Int, val audioKbps: Int, val maxEdge: Int, val watermark: File?,
                            val reply: MethodChannel.Result,
                            var transformer: Transformer? = null, var startedMs: Long = 0L)
 
@@ -162,9 +168,11 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
         val duration = requireNotNull(call.argument<Number>("durationMs")).toLong()
         val audio = requireNotNull(call.argument<Boolean>("hasAudio"))
         val edge = requireNotNull(call.argument<Int>("maxEdge"))
+        val watermark = call.argument<String>("watermark")?.let { inputFile(it) }
+        if (watermark != null) require(watermark.name == "wecut.png" && watermark.length() <= 512 * 1024)
         require(edge in listOf(0,854,1280,1920,3840))
         require(input != output && videoKbps in 150..30000 && audioKbps in listOf(96,128,192,256,320) && duration >= 1000)
-        val job = Job(id, input, output, duration, audio, videoKbps, audioKbps, edge, result)
+        val job = Job(id, input, output, duration, audio, videoKbps, audioKbps, edge, watermark, result)
         active = job
         Thread {
             val inspected = runCatching {
@@ -192,10 +200,24 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
                 .build()
             val target = targetSize(meta, job.maxEdge)
             val itemBuilder = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(job.input)))
+            val effects = mutableListOf<Effect>()
             if (target.width != meta.width || target.height != meta.height) {
-                itemBuilder.setEffects(Effects(emptyList(), listOf(
-                    Presentation.createForWidthAndHeight(target.width, target.height, Presentation.LAYOUT_SCALE_TO_FIT))))
+                effects.add(Presentation.createForWidthAndHeight(target.width, target.height, Presentation.LAYOUT_SCALE_TO_FIT))
             }
+            // Same rendered PNG and proportional placement as the software path.
+            job.watermark?.let { logo ->
+                val original = requireNotNull(BitmapFactory.decodeFile(logo.path))
+                require(original.width == 384 && original.height == 120)
+                val width = max(2, (minOf(target.width * 0.18, target.height * 0.5).toInt() / 2) * 2)
+                val height = max(2, (width * 120 / 384 / 2) * 2)
+                val scaled = Bitmap.createScaledBitmap(original, width, height, true)
+                if (scaled !== original) original.recycle()
+                val settings = StaticOverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(0.93f, -0.93f)
+                    .setOverlayFrameAnchor(1f, -1f).build()
+                effects.add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(scaled, settings))))
+            }
+            if (effects.isNotEmpty()) itemBuilder.setEffects(Effects(emptyList(), effects))
             val item = itemBuilder.build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
@@ -218,7 +240,7 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
                                 // Reject excessive actual file size; do not promise a strict CBR size.
                                 val budget = (job.videoKbps + if (job.audio) job.audioKbps else 0).toDouble() * job.durationMs / 8.0
                                 require(job.output.length() > 0 && job.output.length() <= budget * 1.35 + 65536)
-                                mapOf("status" to "success", "elapsedMs" to elapsed, "encoder" to exportResult.videoEncoderName)
+                                mapOf("status" to "success", "elapsedMs" to elapsed, "encoder" to exportResult.videoEncoderName, "watermark" to (job.watermark != null))
                             }.getOrNull()
                             handler.post {
                                 if (active === job) {

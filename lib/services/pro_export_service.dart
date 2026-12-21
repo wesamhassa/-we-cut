@@ -15,6 +15,7 @@ import 'person_mask_bridge.dart';
 import 'hybrid_export_bridge.dart';
 import 'hybrid_export_policy.dart';
 import 'mp4_layout.dart';
+import 'brand_watermark.dart';
 
 class ProExportMedia {
   const ProExportMedia(this.durationMs, this.hasVideo, this.hasAudio, this.bytes);
@@ -103,6 +104,8 @@ class ProExportJob {
     _started = true;
     _clock.start();
     File? output;
+    Directory? watermarkDir;
+    File? watermarkFile;
     final guard=RenderResourceGuard(PersonMaskBridge.deviceStatus);
     try {
       plan.validate();
@@ -119,6 +122,14 @@ class ProExportJob {
       if (_cancelled) throw const ProExportCancelled();
       output = File(p.join(directory.path,
           'WE_CUT_${DateTime.now().microsecondsSinceEpoch}.${plan.format}'));
+      if (plan.watermark) {
+        final cache=await getTemporaryDirectory();
+        watermarkDir=await cache.createTemp('wecut_brand_');
+        watermarkFile=File(p.join(watermarkDir.path,'wecut.png'));
+        await BrandWatermark.write(watermarkFile);
+      }
+      guard.check();
+      if(_cancelled)throw const ProExportCancelled();
       var last = 0.0;
       if (allowHardware && HybridExportPolicy.eligible(plan,android:Platform.isAndroid)) {
         hardwareAttempted = true;
@@ -128,7 +139,7 @@ class ProExportJob {
         try {
           ok=await native.run(input.path,output.path,plan,(value){
             if(!_cancelled&&!_finished&&guard.failure==null&&value>last){last=value;progress(value);}
-          });
+          },watermarkPath:watermarkFile?.path);
         } finally { _native=null; }
         guard.check();
         if(_cancelled)throw const ProExportCancelled();
@@ -154,7 +165,7 @@ class ProExportJob {
       final base=last;
       final completed = Completer<FFmpegSession>();
       final session = await FFmpegKit.executeWithArgumentsAsync(
-        plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads),
+        plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads,watermarkPath:watermarkFile?.path),
         (session) { if (!completed.isCompleted) completed.complete(session); },
         null,
         (stats) {
@@ -198,10 +209,29 @@ class ProExportJob {
       }
       rethrow;
     } finally {
+      if(watermarkDir!=null){try{await watermarkDir.delete(recursive:true);}catch(_){}}
       _clock.stop();
       guard.close();
       _finished = true;
       _sessionId = null;
     }
+  }
+}
+
+/// Legacy editors retain a clean working result and brand only the
+/// saved/shared copy. Other files, including audio, pass through unchanged.
+class BrandedVideoPublication {
+  static Future<File> prepare(File source,{bool requireVideoMark=false}) async {
+    final sourceFormat=p.extension(source.path).toLowerCase().replaceFirst('.','');
+    final supported=[...ProExportPlan.videoFormats,...ProExportPlan.legacyVideoFormats].contains(sourceFormat);
+    if(!supported&&!requireVideoMark)return source;
+    final media=await ProExportMedia.probe(source);
+    if(!media.hasVideo){
+      if(requireVideoMark)throw const FormatException('الملف لا يحتوي مسار فيديو.');
+      return source;
+    }
+    final job=ProExportJob(allowHardware:false);
+    return job.run(source,ProExportPlan(video:true,format:supported?sourceFormat:'mp4',durationMs:media.durationMs,
+      hasAudio:media.hasAudio,crf:18,watermark:true,copyAudio:supported),(_){});
   }
 }

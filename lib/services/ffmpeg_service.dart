@@ -364,9 +364,13 @@ class FFmpegService {
     }
 
     final out = await _buildOutputPath('video_conv', cleanExt, folder: 'video');
-    final cmd =
-        '-y ${MediaIntakePolicy.inputOptionText} -i "$input" -c:v libx264 -preset veryfast -crf 23 '
-        '-c:a aac -b:a 192k -movflags +faststart "$out"';
+    final codec = switch(cleanExt) {
+      'webm' => '-c:v libvpx-vp9 -b:v 0 -crf 30 -deadline good -cpu-used 4 -c:a libopus -b:a 128k',
+      'avi' => '-c:v mpeg4 -q:v 3 -c:a libmp3lame -b:a 192k',
+      _ => '-c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 192k',
+    };
+    final fastStart = cleanExt == 'mp4' || cleanExt == 'mov' ? '-movflags +faststart' : '';
+    final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" $codec $fastStart "$out"';
     return _execute(cmd, out);
   }
 

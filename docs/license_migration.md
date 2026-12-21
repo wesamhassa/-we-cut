@@ -27,3 +27,8 @@ OpenH264 bitrate control differs from x264 CRF. Required before replacement:
    codec patent/distribution obligations with qualified review.
 4. Approve distribution and update release compliance with evidence.
 No marker test constitutes legal clearance. The existing gate is not relaxed.
+
+First candidate run 50858024101 compiled successfully and identified 17 x264
+locations; the strict audit rejected the fat APK because it included other
+ABIs. The isolated build now explicitly produces an ARM64 split; the same
+fail-closed native checks remain mandatory. This does not clear licensing.

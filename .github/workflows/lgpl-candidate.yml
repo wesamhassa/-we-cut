@@ -98,10 +98,10 @@ jobs:
       - name: Check Dart API compatibility (not codec parity)
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Compile isolated ARM64 candidate locally
-        run: flutter build apk --release --target-platform android-arm64 --no-pub
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
       - name: Check native candidate evidence and 16 KiB alignment
         run: |
-          apk=build/app/outputs/flutter-apk/app-release.apk
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           python3 scripts/lgpl_candidate.py --audit "$apk"
           python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a
       - name: Remove isolated build output

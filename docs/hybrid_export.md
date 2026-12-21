@@ -31,6 +31,22 @@
 - Structural validation does not prove identical visual quality. Real device
   tests and distribution review are still required.
 
+## WE CUT publishing mark
+Professional video export defaults to the original WE CUT lower-right watermark
+(18% frame width, constrained by height, 3.5% margins). The user can disable
+it for clean exports or an already-branded source. The offline-generated PNG
+requires no external font or image asset. The same PNG overlays the resized
+frame via FFmpeg or Media3; a missing mark asset rejects the plan, and a native
+result must confirm the requested overlay before it is accepted.
+
+Legacy editors retain their unbranded working result; only the saved/shared
+copy receives the mark, so iterative editing does not stack marks. The
+legacy finalization requires a second high-quality video encode with audio
+stream copy, preserving the container; this can cost time. Professional
+export uses one encode. Audio/image export and preview/proxies are untouched.
+An imported video already containing the mark cannot be detected reliably;
+use professional export with the switch off when needed.
+
 ## Reproducible build and delivery
 Previous verified universal build 50820623547: 252.5 MB, 120 Dart packages,
 51 native libraries. The new build uses the existing resolved Flutter 3.50.3,

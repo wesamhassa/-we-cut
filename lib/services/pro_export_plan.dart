@@ -1,4 +1,5 @@
 import 'media_intake_policy.dart';
+import 'brand_watermark.dart';
 
 /// Immutable export options; independent of Flutter and native FFmpeg.
 class ProExportPlan {
@@ -7,14 +8,16 @@ class ProExportPlan {
     required this.hasAudio, this.startMs = 0, this.selection = false,
     this.maxEdge = 0, this.fps = 0, this.crf = 23, this.videoKbps = 0,
     this.audioKbps = 192, this.sampleRate = 48000, this.channels = 2,
+    this.watermark = false, this.copyAudio = false,
   });
 
-  final bool video, hasAudio, selection;
+  final bool video, hasAudio, selection, watermark, copyAudio;
   final String format;
   final int durationMs, startMs, maxEdge, fps, crf, videoKbps;
   final int audioKbps, sampleRate, channels;
 
   static const videoFormats = ['mp4', 'mov', 'mkv'];
+  static const legacyVideoFormats = ['avi', 'webm'];
   static const audioFormats = ['mp3', 'm4a', 'wav', 'flac'];
   static const edges = [0, 854, 1280, 1920, 3840];
   static const frameRates = [0, 24, 25, 30, 60];
@@ -23,7 +26,8 @@ class ProExportPlan {
   bool get losslessAudio => !video && (format == 'wav' || format == 'flac');
 
   void validate() {
-    if (!(video ? videoFormats : audioFormats).contains(format) ||
+    if (!(video ? [...videoFormats, ...legacyVideoFormats] : audioFormats).contains(format) ||
+        !video && (watermark || copyAudio) || copyAudio && !watermark ||
         durationMs <= 0 || startMs < 0 || startMs > 0 && !selection ||
         !video && !hasAudio || !edges.contains(maxEdge) ||
         !frameRates.contains(fps) || crf < 18 || crf > 35 ||
@@ -54,14 +58,18 @@ class ProExportPlan {
     return audioKbps * durationMs / 8000000 * 1.03;
   }
 
-  List<String> arguments(String input, String output,{int? encoderThreads}) {
+  List<String> arguments(String input, String output,{int? encoderThreads, String? watermarkPath}) {
     validate();
     if (encoderThreads!=null&&(encoderThreads<1||encoderThreads>2))throw const FormatException('Invalid thread budget');
     if (input.isEmpty || output.isEmpty || input == output) {
       throw const FormatException('Input and output must differ');
     }
+    if (watermark != (watermarkPath != null) || watermarkPath == input || watermarkPath == output) {
+      throw const FormatException('Invalid watermark asset');
+    }
     String sec(int ms) => (ms / 1000).toStringAsFixed(3);
     final args = <String>['-y', if(encoderThreads!=null)...['-filter_threads','1','-threads','$encoderThreads'], if (selection) ...['-ss', sec(startMs)], ...MediaIntakePolicy.inputOptions,'-i', input,
+      if (watermark) ...MediaIntakePolicy.inputOptions, if (watermark) ...['-i', watermarkPath!],
       if (selection) ...['-t', sec(durationMs)]];
     if (video) {
       // Bound the long edge without upscaling; ensure H.264-even dimensions.
@@ -69,11 +77,19 @@ class ProExportPlan {
           ? 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
           : "scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2";
       final filter = '$scale${fps == 0 ? '' : ',fps=$fps'}';
-      args.addAll(['-map', '0:v:0', '-map', '0:a:0?', '-vf', filter,
-        '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
-        if (videoKbps == 0) ...['-crf', '$crf'] else ...['-b:v', '${videoKbps}k'],
-        '-c:a', 'aac', '-b:a', '${audioKbps}k',
-        if (format != 'mkv') ...['-movflags', '+faststart'],
+      args.addAll([
+        if (watermark) ...['-filter_complex_threads','1','-filter_complex',BrandWatermark.graph(filter),'-map','[branded]']
+        else ...['-map','0:v:0','-vf',filter],
+        '-map','0:a:0?',
+        if (format == 'webm') ...['-c:v','libvpx-vp9','-deadline','good','-cpu-used','4',
+          '-b:v', videoKbps == 0 ? '0' : '${videoKbps}k', if(videoKbps==0)...['-crf','$crf']]
+        else if (format == 'avi') ...['-c:v','mpeg4','-q:v','3']
+        else ...['-c:v','libx264','-preset','veryfast',
+          if(videoKbps==0)...['-crf','$crf'] else ...['-b:v','${videoKbps}k']],
+        '-pix_fmt','yuv420p',
+        if (copyAudio) ...['-c:a','copy']
+        else ...['-c:a',format == 'webm' ? 'libopus' : format == 'avi' ? 'libmp3lame' : 'aac','-b:a','${audioKbps}k'],
+        if (format == 'mp4' || format == 'mov') ...['-movflags', '+faststart'],
       ]);
     } else {
       final codec = switch (format) {

@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../services/ffmpeg_service.dart';
+import '../services/pro_export_service.dart';
 import '../services/media_import_service.dart';
 import '../services/merge_project_store.dart';
 import '../services/export_destination_service.dart';
@@ -139,7 +140,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
       _originalVideoVolume = (data['originalVolume'] as num).toDouble();
       _keepOriginalVideoAudio = data['keepOriginal'] as bool;
       _textController.text = data['text'] as String;
-      _exportedFile = null;
+      _exportedFile = null; _publishedOutputFile = null;
       _statusMessage = '';
       _isError = false;
     });
@@ -283,7 +284,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
       _draftAvailable = true;
       _projectChange(() {
         _videosToMerge.clear();
-        _baseVideoFile = null; _audioTrackFile = null; _exportedFile = null;
+        _baseVideoFile = null; _audioTrackFile = null; _exportedFile = null; _publishedOutputFile = null;
         _baseVideoName = ''; _audioTrackName = '';
         _videoRange = null; _audioRange = null;
         _audioVolume = 1.0; _originalVideoVolume = 0.25;
@@ -301,6 +302,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
   File? _baseVideoFile;
   File? _audioTrackFile;
   File? _exportedFile;
+  File? _publishedOutputFile;
   RangeValues? _videoRange, _audioRange;
 
   String _baseVideoName = '';
@@ -520,7 +522,10 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
         return;
       }
       final resultFile = await action();
-      final savedLocation = await ExportDestinationService.save(context, resultFile);
+      if(mounted)setState(()=>_statusMessage='جاري تجهيز النسخة النهائية بعلامة WE CUT…');
+      final published = await BrandedVideoPublication.prepare(resultFile);
+      if (!mounted) return;
+      final savedLocation = await ExportDestinationService.save(context, published);
       if (savedLocation == null) {
         if (mounted) setState(() => _statusMessage = 'أُلغي اختيار الملف في منتقي النظام.');
         return;
@@ -530,6 +535,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
       if (!mounted) return;
       setState(() {
         _exportedFile = savedFile;
+        _publishedOutputFile = published;
         _statusMessage = 'تم $title بنجاح.\nمكان الحفظ:\n$savedLocation';
         _isError = false;
       });
@@ -1106,15 +1112,15 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
                   label: const Text('تصدير احترافي للنتيجة'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _isProcessing ? null : () async {
+                  onPressed: _isProcessing || _publishedOutputFile == null ? null : () async {
                     try {
-                      await Share.shareXFiles([XFile(_exportedFile!.path)]);
+                      await Share.shareXFiles([XFile(_publishedOutputFile!.path)]);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت المشاركة: $e')));
                     }
                   },
                   icon: const Icon(Icons.share),
-                  label: const Text('مشاركة ونشر الملف'),
+                  label: const Text('مشاركة النسخة النهائية'),
                 ),
                 const SizedBox(height: 12),
                 Card(

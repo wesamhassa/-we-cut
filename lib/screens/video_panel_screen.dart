@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/ffmpeg_service.dart';
+import '../services/pro_export_service.dart';
 import '../services/media_import_service.dart';
 import '../services/export_destination_service.dart';
 import '../services/transcript_library.dart';
@@ -33,6 +34,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
 
   File? _importedVideoFile;
   File? _processedOutputFile;
+  File? _publishedOutputFile;
 
   String _originalFileName = '';
   String _statusMessage = '';
@@ -154,6 +156,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       setState(() {
         _importedVideoFile = destination;
         _processedOutputFile = null;
+        _publishedOutputFile = null;
         if (_subtitlePath == null) _subtitlePath = widget.initialSubtitlePath;
         _originalFileName = picked.name;
         _statusMessage = 'تم استيراد الفيديو وتجهيزه للتحرير بنجاح.';
@@ -304,7 +307,10 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         throw Exception('لم ينتج محرك المعالجة ملفاً صالحاً.');
       }
 
-      final savedLocation = await ExportDestinationService.save(context, result);
+      if(mounted)setState(()=>_statusMessage='جاري تجهيز النسخة النهائية بعلامة WE CUT…');
+      final published = await BrandedVideoPublication.prepare(result);
+      if (!mounted) return;
+      final savedLocation = await ExportDestinationService.save(context, published);
       if (savedLocation == null) {
         if (mounted) setState(() => _statusMessage = 'أُلغي اختيار الملف في منتقي النظام.');
         return;
@@ -320,6 +326,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       if (!mounted) return;
       setState(() {
         _processedOutputFile = savedFile;
+        _publishedOutputFile = published;
         _statusMessage =
             'تم $actionLabel بنجاح.\nمكان الحفظ:\n$savedLocation';
         _isError = false;
@@ -718,7 +725,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       await _loadVideoIntoPlayer(result);
       if(!mounted)return;
       setState((){
-        _importedVideoFile=result;_processedOutputFile=result;_originalFileName=p.basename(result.path);
+        _importedVideoFile=result;_processedOutputFile=result;_publishedOutputFile=null;_originalFileName=p.basename(result.path);
         _statusMessage='النسخة المستعادة في مساحة التطبيق.';
       });
       await _runVideoOperation(() async=>result,'حفظ نتيجة المشروع المستعاد',reloadVideoPlayer:false);
@@ -1198,15 +1205,15 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               _buildStatusPanel(),
               if (_processedOutputFile != null) ...[
                 OutlinedButton.icon(
-                  onPressed: _isProcessing ? null : () async {
+                  onPressed: _isProcessing || _publishedOutputFile == null ? null : () async {
                     try {
-                      await Share.shareXFiles([XFile(_processedOutputFile!.path)]);
+                      await Share.shareXFiles([XFile(_publishedOutputFile!.path)]);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت المشاركة: $e')));
                     }
                   },
                   icon: const Icon(Icons.share),
-                  label: const Text('مشاركة ونشر الملف'),
+                  label: const Text('مشاركة النسخة النهائية'),
                 ),
                 const SizedBox(height: 12),
                 Card(

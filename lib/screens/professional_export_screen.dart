@@ -32,6 +32,8 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
   String _resultEngine = '';
   Duration _resultElapsed = Duration.zero;
   bool _allowHardware = true;
+  bool _watermark = true;
+  bool _resultWatermark = false;
   bool _loading = true, _busy = false, _encoding = false, _cancelPending = false;
   bool _selection = false, _error = false;
   double _progress = 0;
@@ -80,7 +82,7 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
     if (_media == null || (widget.video && _mode == 'size' && _sizeRate == null)) return null;
     return ProExportPlan(
       video: widget.video, format: _format, durationMs: _durationMs,
-      hasAudio: _media!.hasAudio, selection: _selection && _canSelect,
+      hasAudio: _media!.hasAudio, watermark: widget.video && _watermark, selection: _selection && _canSelect,
       startMs: _selection && _canSelect ? widget.selectionStartMs! : 0,
       maxEdge: _maxEdge, fps: _fps, crf: _crf,
       videoKbps: !widget.video || _mode == 'quality' ? 0 : _mode == 'size' ? _sizeRate! : _videoKbps,
@@ -115,6 +117,7 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
         _result = file; _resultBytes = bytes; _encoding = false;
         _resultEngine = job.engine == 'media3' ? 'تسريع الجهاز (Media3)' : job.hardwareAttempted ? 'FFmpeg (المسار الاحتياطي)' : 'FFmpeg';
         _resultElapsed = job.elapsed;
+        _resultWatermark = plan.watermark;
         _progress = 1; _status = 'تم الترميز؛ جاري حفظ الملف…';
       });
       await _saveResult();
@@ -240,6 +243,12 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
               if (!variableAudio && _media!.hasAudio)
                 _choice<int>('معدل بيانات الصوت', _audioKbps,
                   const {96: '96 kbps', 128: '128 kbps', 192: '192 kbps', 256: '256 kbps', 320: '320 kbps'}, (v) => _audioKbps = v),
+              if (widget.video) SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('العلامة المائية WE CUT'),
+                subtitle: const Text('شعار صغير أسفل يمين الفيديو، لا يغيّر المصدر.'),
+                value: _watermark,
+                onChanged: _busy ? null : (v) => setState(() => _watermark = v)),
               if (widget.video && Platform.isAndroid)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -281,7 +290,7 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
             }, icon: const Icon(Icons.refresh), label: const Text('إعادة قراءة المصدر')),
             if (_result != null && _resultBytes != null) ...[
               Card(child: ListTile(leading: const Icon(Icons.check_circle_outline),
-                title: Text('آخر ملف تم تصديره بنجاح'), subtitle: Text('${p.basename(_result!.path)}\nالحجم الفعلي: ${_mb(_resultBytes!)}\nالمحرك: $_resultEngine • الزمن: ${(_resultElapsed.inMilliseconds / 1000).toStringAsFixed(1)} ثانية'))),
+                title: Text('آخر ملف تم تصديره بنجاح'), subtitle: Text('${p.basename(_result!.path)}\nالحجم الفعلي: ${_mb(_resultBytes!)}\nالمحرك: $_resultEngine • الزمن: ${(_resultElapsed.inMilliseconds / 1000).toStringAsFixed(1)} ثانية\n${_resultWatermark ? 'العلامة المائية: WE CUT' : ''}'))),
               OutlinedButton.icon(onPressed: _busy ? null : () async {
                 setState(() => _busy = true);
                 try { await _saveResult(); } finally { if (mounted) setState(() => _busy = false); }

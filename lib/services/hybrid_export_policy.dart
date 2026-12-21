@@ -7,7 +7,7 @@ class HybridExportPolicy {
   static bool eligible(ProExportPlan plan, {required bool android}) {
     plan.validate();
     return android && plan.video && plan.format == 'mp4' &&
-        plan.videoKbps > 0 && plan.durationMs >= 1000 &&
+        !plan.copyAudio && plan.videoKbps > 0 && plan.durationMs >= 1000 &&
         !plan.selection && plan.startMs == 0 &&
         plan.fps == 0;
   }
