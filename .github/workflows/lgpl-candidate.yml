@@ -35,6 +35,10 @@ on:
       - 'docs/licenses/flutter-engine-95122026668/LICENSE'
       - 'tests/android_license_evidence_check.py'
       - 'tests/android_encode_benchmark.dart'
+      - 'tests/qa_audio_tone.dart'
+      - 'tests/qa_audio_tone_check.dart'
+      - 'scripts/compare_verified_export_candidates.py'
+      - 'tests/compare_verified_export_candidates_check.py'
       - 'lib/services/h264_encoder_policy.dart'
       - 'tests/h264_encoder_policy_check.dart'
       - 'tests/android_candidate_smoke.dart'
@@ -77,6 +81,7 @@ jobs:
         run: |
           python3 tests/high_resolution_report_check.py
           python3 tests/android_fixture_transport_check.py
+          python3 tests/compare_verified_export_candidates_check.py
       - name: Generate Android platform files
         run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
 
@@ -218,6 +223,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Check audio signal quality detector
+        run: dart run tests/qa_audio_tone_check.dart
       - name: Prepare common high-resolution QA source files (host only)
         run: |
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
@@ -240,7 +247,7 @@ jobs:
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
             bash scripts/run_android_candidate_qa.sh
-            WE_CUT_QA_APK="$RUNNER_TEMP/wecut-candidate-visual-qa.apk" WE_CUT_QA_ENCODER=libopenh264 bash scripts/run_android_runtime_qa.sh
+            WE_CUT_QA_APK="$RUNNER_TEMP/wecut-candidate-visual-qa.apk" WE_CUT_QA_ENCODER=libopenh264 WE_CUT_QA_PACKAGING=compact bash scripts/run_android_runtime_qa.sh
       - name: Archive only candidate visual evidence (never APK)
         if: success()
         uses: actions/upload-artifact@v4

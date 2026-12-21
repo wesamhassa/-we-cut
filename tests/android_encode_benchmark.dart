@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'qa_audio_tone.dart';
 import 'package:crypto/crypto.dart';
 import '../lib/services/h264_encoder_policy.dart';
 import '../lib/services/mp4_layout.dart';
@@ -150,6 +151,12 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
       final media=await ProExportMedia.probe(src);
       check(media.sourceWidth==width&&media.sourceHeight==height&&media.sourceFps==30,
           'High-resolution source dimensions/FPS mismatch');
+      final referencePcm=File('${dir.path}/source_$height.pcm');
+      await ff(['-i',src.path,'-map','0:a:0','-ac','1','-ar','48000','-f','s16le',referencePcm.path]);
+      final referenceTone=measureQaTone(await referencePcm.readAsBytes());
+      check(referenceTone.rms>.05&&referenceTone.rms<.15&&referenceTone.toneEnergy>=.95,
+          'Host fixture audio signal is invalid');
+
       for(final automatic in [false,true]) {
         print('WE_CUT_QA_HIGH_RES export ${height}p auto=$automatic');
         final peakBefore=await peakRssKiB();
@@ -212,6 +219,10 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
         await ff(['-i',out.path,'-map','0:a:0','-ac','1','-ar','48000','-f','s16le',pcm.path]);
         final samples=(await pcm.length())~/2;
         check((samples-seconds*48000).abs()<4800,'High-resolution decoded audio duration');
+        final outputTone=measureQaTone(await pcm.readAsBytes());
+        final audioGain=outputTone.rms/referenceTone.rms;
+        check(outputTone.toneEnergy>=.95&&audioGain>=.95&&audioGain<=1.05,
+            'High-resolution audio signal or amplitude changed');
         final ink=<int>[];
         final markFrame=File('${dir.path}/mark.gray');
         // Confirm that the mark is present, legible and inside its intended
@@ -242,6 +253,8 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
           'elapsed_ms':job.elapsed.inMilliseconds,'duration_ms':info.durationMs,
           'real_time_factor':job.elapsed.inMilliseconds/info.durationMs,'ssim':similarity,
           'min_frame_ssim':minimum,'frames':values.length,'samples':samples,'bytes':info.bytes,
+          'source_audio_rms':referenceTone.rms,'source_audio_tone_energy':referenceTone.toneEnergy,
+          'audio_tone_energy':outputTone.toneEnergy,'audio_gain_ratio':audioGain,
           'fast_start':true,'watermark_ink':ink,'source_sdr_eligible':media.directYuv420Watermark,
           'source_sha256':before.toString(),'encoder_threads':job.encoderThreadsUsed,
           'rss_baseline_kib':rssBaseline,'rss_sampled_peak_kib':rssPeak,'rss_samples':rssSamples,

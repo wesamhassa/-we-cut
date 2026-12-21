@@ -2,8 +2,11 @@
 set -euo pipefail
 apk="${WE_CUT_QA_APK:-build/app/outputs/flutter-apk/app-x86_64-debug.apk}"
 expected_encoder="${WE_CUT_QA_ENCODER:-libx264}"
+expected_packaging="${WE_CUT_QA_PACKAGING:-standard}"
 case "$expected_encoder" in libx264|libopenh264) ;; *) echo "Unknown expected encoder" >&2; exit 2;; esac
 test -s "$apk"
+case "$expected_packaging" in standard|compact) ;; *) echo "Unknown expected packaging" >&2; exit 2;; esac
+python3 scripts/package_size_experiment.py "$apk" --abi x86_64 --verify-mode "$expected_packaging"
 adb wait-for-device
 adb shell settings put system screen_off_timeout 600000
 adb shell wm size 1080x1920
@@ -56,8 +59,8 @@ for name in report.json arabic-frame.png watermark-frame.png; do
   adb exec-out run-as com.wecut.we_cut cat "app_flutter/WE_CUT/qa/$name" > "qa-evidence/$name"
   test -s "qa-evidence/$name"
 done
-WE_CUT_QA_ENCODER="$expected_encoder" python3 - <<'PY'
-import json,os
+WE_CUT_QA_ENCODER="$expected_encoder" WE_CUT_QA_PACKAGING="$expected_packaging" python3 - <<'PY'
+import json,os,re,subprocess
 from pathlib import Path
 report=json.loads(Path("qa-evidence/report.json").read_text())
 assert report["status"]=="passed" and len(report["exports"])==4
@@ -80,6 +83,11 @@ for row in report["exports"]:
 for p in Path("qa-evidence").glob("*.png"):
     assert p.read_bytes()[:8]==b"\x89PNG\r\n\x1a\n",p
 assert len(list(Path("qa-evidence").glob("*.png")))==4
+commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+assert re.fullmatch(r'[0-9a-f]{40}',commit) and commit==os.environ.get('GITHUB_SHA',commit)
+report['build_commit']=commit
+report['packaging']=os.environ['WE_CUT_QA_PACKAGING']
+Path('qa-evidence/report.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report,indent=2))
 PY
 python3 scripts/validate_high_resolution_report.py qa-evidence/report.json "$fixtures/manifest.json"

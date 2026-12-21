@@ -15,6 +15,7 @@ for h,w,n,k in [(1080,1920,4,8000),(2160,3840,6,24000)]:
             real_time_factor=1.0,watermark_ink=[5000]*3,source_sdr_eligible=True,
             optimized_watermark=True,peak_rss_before_kib=100,peak_rss_after_kib=200,
             source_sha256=('a' if h==1080 else 'b')*64,encoder_threads=2,
+            source_audio_rms=.088,source_audio_tone_energy=.999,audio_tone_energy=.998,audio_gain_ratio=1.0,
             rss_baseline_kib=100,rss_sampled_peak_kib=150,rss_samples=10))
 report=dict(encoder="libx264",high_resolution=dict(rows=rows,fixture_recipe=2,active_4k_cancellation=True,source_unchanged=True))
 gate.validate(report)
@@ -47,6 +48,10 @@ rejections=[
     lambda e:e["rows"][2].update(rss_sampled_peak_kib=99),
     lambda e:e.update(fixture_recipe=1),
     lambda e:e["rows"][2].update(samples=100),
+    lambda e:e["rows"][2].update(source_audio_rms=0),
+    lambda e:e["rows"][2].update(audio_tone_energy=.01),
+    lambda e:e["rows"][2].update(audio_gain_ratio=.5),
+    lambda e:e["rows"][2].update(audio_gain_ratio=float("nan")),
     lambda e:e["rows"][2].update(ssim=.89),
     lambda e:e["rows"][2].update(min_frame_ssim=.84),
     lambda e:e["rows"][2].update(ssim=float("nan")),

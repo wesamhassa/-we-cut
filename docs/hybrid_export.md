@@ -379,3 +379,54 @@ report validation accepted four valid and rejected 22 invalid cases; mock ADB
 transport accepted an exact binary transfer and rejected both host and transfer
 corruption. Two local fixture generations produced identical SHA-256 values.
 Latest extended Android runs must complete before final acceptance.
+
+
+### Six-second UHD baseline verified; relative quality/audio adoption gate (2026-12-21)
+
+The [extended stable matrix 50895245824](https://github.com/wesamhassa/-we-cut/actions/runs/50895245824)
+passed in **both** standard and compact packaging on the common host fixtures.
+The two modes reported identical fixture SHA-256 for each resolution
+(1080p `8590d108d37df1830e07f285ee69d62b67c204f405201dd33cd822b8bd59f8ff`,
+4K `f0bce59eb6eaba9e8dbbd3a0abf8f3780a380c11b51374ad88200980f425c64f`)
+and identical visual scores. On compact, the 4K/30 six-second software and
+automatic routes both decoded 180/180 frames and 288,768 mono PCM samples
+with mean SSIM 0.9831809111 and minimum frame SSIM 0.982336; 1080p
+decoded 120/120 frames and mean SSIM 0.9831738. The logo was present at
+all sampled frames and active cancellation/source preservation passed.
+Both routes were FFmpeg fallback on emulator; one thread was selected
+by the actual resource policy. Sampled compact process RSS during 4K
+was 909,704 / 918,256 KiB, independent of fixture generation, with
+20,693 / 20,327 ms elapsed. These are sampled process memory, not
+physical-device or total system resource measurements.
+
+The [matching build 50895245895](https://github.com/wesamhassa/-we-cut/actions/runs/50895245895/job/157101441748)
+passed native ABI/signing and package checks; stable ARM64 compact download
+39,154,523 bytes vs 81,457,559 standard, all 15 native libraries and 53
+compared payload entries identical. The extended candidate run
+[50895245825](https://github.com/wesamhassa/-we-cut/actions/runs/50895245825)
+was still running when this record was written. The previous 37,722,039-byte
+candidate remains a provisional technical preference, not a final approval.
+
+Before preferring the smaller package across engines, the new read-only
+`scripts/compare_verified_export_candidates.py` requires two successful
+compact Android reports and two compact ARM64 size reports from the same
+commit, verified notice registries, identity of fixture hashes, and the
+existing per-resolution quality/cancellation gates. Relative mean SSIM drop
+must be <= 0.005 and minimum-frame drop <= 0.010 for both forced and automatic
+routes; these are provisional engineering tolerances, not a perceptual
+equivalence claim. Any larger drop retains stable as the technical reference.
+The comparator cannot set release approval and does not upload or modify an
+APK. Reports now record the checked-out commit and verified packaging mode;
+package comparison output records the GitHub commit.
+
+High-resolution QA now measures an actual 440 Hz signal in the central
+half-second of the decoded known AAC test audio, with phase-independent tone
+energy >= 95% and RMS gain within 95–105% of the decoded source. This catches
+silent, wrong-frequency or severely attenuated outputs even when audio tracks
+and sample counts look correct. Local host FFmpeg re-encoding of the shared
+AAC fixtures measured tone energy 0.9999986 and RMS ratio 1.0000196.
+A Python report gate accepted four and rejected 26 cases; candidate comparator
+accepted four valid selections and rejected ten invalid evidence combinations.
+The pure Dart detector tests and newly strengthened Android gates run in CI,
+not locally. No source feature, encoder setting, signing approval, distribution
+decision or release gate changed.

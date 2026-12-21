@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import zipfile
 from pathlib import Path
@@ -98,4 +99,10 @@ if __name__ == "__main__":
         print("WE_CUT_PACKAGING_MODE "+json.dumps(verify_packaging(args.standard,args.abi,args.verify_mode=="compact"),sort_keys=True))
     else:
         if args.compact is None:p.error("Provide both APKs for comparison")
-        print("WE_CUT_PACKAGING_COMPARISON " + json.dumps(compare(args.standard, args.compact), sort_keys=True))
+        result=compare(args.standard,args.compact)
+        commit=os.environ.get("GITHUB_SHA")
+        if commit is not None:
+            if not re.fullmatch(r"[0-9a-f]{40}",commit):
+                raise ValueError("Invalid GitHub build commit")
+            result["build_commit"]=commit
+        print("WE_CUT_PACKAGING_COMPARISON " + json.dumps(result, sort_keys=True))

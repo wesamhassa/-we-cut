@@ -46,6 +46,11 @@ def validate(report, manifest=None):
         require(row["frames"] == seconds * 30, "Frame loss or unexpected frame count")
         require(type(row["samples"]) is int and abs(row["samples"] - seconds * 48000) < 4800,
                 "Incorrect decoded audio duration")
+        require(finite(row["source_audio_rms"]) and .05 < row["source_audio_rms"] < .15 and
+                finite(row["source_audio_tone_energy"]) and .95 <= row["source_audio_tone_energy"] <= 1 and
+                finite(row["audio_tone_energy"]) and .95 <= row["audio_tone_energy"] <= 1 and
+                finite(row["audio_gain_ratio"]) and .95 <= row["audio_gain_ratio"] <= 1.05,
+                "Missing or changed audio signal/amplitude")
         require(row["hardware_attempted"] is automatic and row["engine"] in ("ffmpeg", "media3")
                 and (automatic or row["engine"] == "ffmpeg"), "Undocumented engine/route")
         require(row["fast_start"] is True, "Missing MP4 fast-start")
