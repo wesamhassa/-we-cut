@@ -1,3 +1,4 @@
+import 'h264_encoder_policy.dart';
 import 'media_intake_policy.dart';
 import 'dart:math' as math;
 import 'layer_render_plan.dart';
@@ -110,7 +111,7 @@ class PersonIsolationPlan {
     final m=maskCanvas;
     return ['-y','-f','rawvideo','-pixel_format','gray','-video_size','${m.width}x${m.height}',
       '-framerate','$maskFps','-protocol_whitelist','file','-i',mask,'-map','0:v:0','-an','-frames:v','${batch.frames(maskFps)}',
-      '-c:v','libx264','-crf','0','-preset','ultrafast','-pix_fmt','gray','-color_range','pc',
+      ...H264EncoderPolicy.maskArguments(),
       '-threads','1','-f','matroska',output];
   }
   String maskManifest(){
@@ -148,7 +149,7 @@ class PersonIsolationPlan {
     graph.add('[bg][fg]overlay=shortest=1:format=yuv420[v]');
     if(hasAudio)graph.add('[0:a:0]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration=$d,asetpts=PTS-STARTPTS[a]');
     return [...args,'-filter_complex',graph.join(';'),'-map','[v]',if(hasAudio)...['-map','[a]','-c:a','aac','-b:a','192k']else '-an',
-      '-t',d,'-c:v','libx264','-preset',preview?'ultrafast':quality==PersonQuality.economy?'ultrafast':'veryfast','-crf',preview?'29':'21',
+      '-t',d,...H264EncoderPolicy.arguments(crf:preview?29:21,preset:preview||quality==PersonQuality.economy?'ultrafast':'veryfast',maxEdge:w>h?w:h,fps:30),
       '-threads','${quality.encoderThreads}','-pix_fmt','yuv420p','-movflags','+faststart',output];
   }
 }

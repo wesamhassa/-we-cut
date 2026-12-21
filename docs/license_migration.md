@@ -45,3 +45,29 @@ inventory includes their byte-level provenance and checks the copies inside
 each built APK. Runtime font fetching is removed from the app and Arabic text
 rendering; the former package remains in the locked dependency graph until a
 separate dependency migration is verified.
+
+## Candidate encoder policy and runtime tests
+
+All 17 previously identified x264 encoding callsites now delegate to one
+internal policy. Production continues to emit the original x264 CRF/preset
+and fixed-GOP options. The isolated candidate workflow explicitly compiles
+with `WE_CUT_LGPL_CANDIDATE=true` and uses OpenH264 bitrate mode, frame
+skipping disabled, with bounded provisional rate targets scaled to known
+output edge and frame rate. Legacy paths with unknown dimensions assume
+1920/30 solely for initial calibration; this is not equivalent to x264 CRF.
+User-specified video bitrate remains explicit. VP9, MPEG-4 and all audio
+encoders are unchanged. Internal grayscale mask archives use FFV1 in the
+candidate, not lossy OpenH264, and production retains its existing format.
+
+The native candidate QA executes two bitrate exports of a lossless motion
+reference and requires at least 0.90 average SSIM, approximately 60 decoded
+frames, audio sample count near 96,000, and original file SHA-256 unchanged.
+It also exercises an effect, a crossfade, a proxy, and byte-identical
+grayscale mask compression/decompression on Android itself. The results
+are logged; no candidate APK or other artifact is uploaded. This is a
+first runtime coverage subset, not full effects/audio/container parity,
+4K validation, or physical-device performance data. No approval is granted
+and the release compliance document remains unchanged.
+
+FFmpeg OpenH264 option reference:
+https://www.ffmpeg.org/doxygen/trunk/libopenh264enc_8c_source.html

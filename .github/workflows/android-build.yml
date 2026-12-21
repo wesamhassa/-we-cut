@@ -172,6 +172,8 @@ jobs:
       - name: Check hybrid hardware routing and safe fallback
         run: dart run tests/hybrid_export_check.dart
 
+      - name: Verify encoder policy retains production options
+        run: dart run tests/h264_encoder_policy_check.dart
       - name: Check professional export options and codecs
         run: |
           if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then

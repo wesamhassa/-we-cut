@@ -1,3 +1,4 @@
+import 'h264_encoder_policy.dart';
 import 'media_intake_policy.dart';
 /// Trusted, parameter-only effect catalog. No arbitrary commands from packs.
 enum VideoEffectKind {
@@ -132,8 +133,7 @@ class VideoEffectPlan {
       if (preview) ...['-ss',sec(previewStartMs!)], ...MediaIntakePolicy.inputOptions,'-i',source,
       if (preview) ...['-t',sec(durationMs)],
       '-map','0:v:0','-map','0:a:0?','-vf',filters.join(','),
-      '-c:v','libx264','-preset',preview ? 'ultrafast' : 'veryfast',
-      '-crf',preview ? '29' : '21','-c:a','aac','-b:a','192k','-movflags','+faststart',output];
+      ...H264EncoderPolicy.arguments(crf:preview?29:21,preset:preview?'ultrafast':'veryfast',maxEdge:preview?640:0),'-c:a','aac','-b:a','192k','-movflags','+faststart',output];
   }
 }
 
@@ -239,7 +239,7 @@ class TransitionPlan {
       length+=clips[i].frames-d;v=nextV;a=nextA;
     }
     return [...args,'-filter_complex',graph.join(';'),'-map','[$v]','-map','[$a]','-t',seconds(length),
-      '-c:v','libx264','-preset','veryfast','-crf','23','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k',
+      ...H264EncoderPolicy.arguments(crf:23,maxEdge:width>height?width:height,fps:30),'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k',
       '-movflags','+faststart',output];
   }
 }

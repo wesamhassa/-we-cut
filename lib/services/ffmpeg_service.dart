@@ -1,3 +1,4 @@
+import 'h264_encoder_policy.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -366,7 +367,7 @@ class FFmpegService {
     final codec = switch(cleanExt) {
       'webm' => '-c:v libvpx-vp9 -b:v 0 -crf 30 -deadline good -cpu-used 4 -c:a libopus -b:a 128k',
       'avi' => '-c:v mpeg4 -q:v 3 -c:a libmp3lame -b:a 192k',
-      _ => '-c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 192k',
+      _ => '${H264EncoderPolicy.text(crf:23)} -c:a aac -b:a 192k',
     };
     final fastStart = cleanExt == 'mp4' || cleanExt == 'mov' ? '-movflags +faststart' : '';
     final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" $codec $fastStart "$out"';
@@ -395,7 +396,7 @@ class FFmpegService {
     final scale = 'scale=$maxWidth:$maxHeight:'
         'force_original_aspect_ratio=decrease:force_divisible_by=2';
     final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" -vf "$scale,setsar=1,format=yuv420p" '
-        '-map 0:v:0 -map 0:a? -c:v libx264 -preset ultrafast -crf 30 '
+        '-map 0:v:0 -map 0:a? ${H264EncoderPolicy.text(crf:30,preset:'ultrafast',maxEdge:maxWidth>maxHeight?maxWidth:maxHeight)} '
         '-c:a aac -b:a 96k -movflags +faststart "$out"';
     return _execute(cmd, out);
   }
@@ -428,7 +429,7 @@ class FFmpegService {
     final safeCrf = crf.clamp(18, 35);
     final cmd =
         '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${!cropToFill && background == 'blur' ? '-filter_complex "[0:v]split=2[bg][fg];[bg]scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height,boxblur=20:2[b];[fg]scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2[f];[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"' : '-vf "$scaleFilter,setsar=1,fps=30,format=yuv420p"'} '
-        '-map ${!cropToFill && background == 'blur' ? '"[v]"' : '0:v:0'} -map 0:a? -c:v libx264 -preset veryfast -crf $safeCrf '
+        '-map ${!cropToFill && background == 'blur' ? '"[v]"' : '0:v:0'} -map 0:a? ${H264EncoderPolicy.text(crf:safeCrf.toInt(),maxEdge:width>height?width:height,fps:30)} '
         '-c:a aac -b:a 192k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
@@ -447,7 +448,7 @@ class FFmpegService {
     final cmd =
         '-y -ss ${_formatTimestamp(start)} ${MediaIntakePolicy.inputOptionText} -i "$input" '
         '-t ${_formatTimestamp(duration)} '
-        '-c:v libx264 -preset veryfast -crf 23 '
+        '${H264EncoderPolicy.text(crf:23)} '
         '-c:a aac -b:a 192k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
@@ -462,7 +463,7 @@ class FFmpegService {
     final safeCrf = crf.clamp(18, 40);
     final out = await _buildOutputPath('video_compressed', 'mp4', folder: 'video');
     final cmd =
-        '-y ${MediaIntakePolicy.inputOptionText} -i "$input" -c:v libx264 -crf $safeCrf -preset veryfast '
+        '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${H264EncoderPolicy.text(crf:safeCrf.toInt())} '
         '-c:a aac -b:a 128k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
@@ -509,7 +510,7 @@ class FFmpegService {
         '-y ${inputArgs.toString()} '
         '-filter_complex "${filterParts.toString()}" '
         '-map "[outv]" -map "[outa]" '
-        '-c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 192k '
+        '${H264EncoderPolicy.text(crf:23)} -c:a aac -b:a 192k '
         '-movflags +faststart -shortest "$out"';
 
     return _execute(cmd, out);
@@ -589,7 +590,7 @@ class FFmpegService {
       final filter = "subtitles=filename='${safe.path}':fontsdir=/system/fonts:force_style='$style'";
       final out = await _buildOutputPath(preview ? 'subtitle_preview' : 'subtitled_video', 'mp4', folder: preview ? 'preview' : 'exports');
       final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${preview ? "-t 10 " : ""}-vf "$filter" '
-          '-map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf 23 '
+          '-map 0:v:0 -map 0:a? ${H264EncoderPolicy.text(crf:23)} '
           '-c:a aac -b:a 192k -movflags +faststart "$out"';
       return await _execute(cmd, out);
     } finally {
@@ -625,7 +626,7 @@ class FFmpegService {
           '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${MediaIntakePolicy.inputOptionText} -i "${overlayPng.path}" '
           '-filter_complex "[1:v][0:v]scale2ref=w=iw*0.86:h=-1[ovr][base];'
           '[base][ovr]overlay=(W-w)/2:$yPos" '
-          '-c:v libx264 -preset veryfast -crf 23 -c:a copy '
+          '${H264EncoderPolicy.text(crf:23)} -c:a copy '
           '-movflags +faststart "$out"';
 
       return await _execute(cmd, out);

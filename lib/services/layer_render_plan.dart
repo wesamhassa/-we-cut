@@ -1,3 +1,4 @@
+import 'h264_encoder_policy.dart';
 import 'media_intake_policy.dart';
 import 'dart:math' as math;
 
@@ -148,7 +149,7 @@ class LayerRenderPlan {
     }
     return [...args,'-filter_complex',graph.join(';'),'-map','[$video]',
       if(audioOut!=null)...['-map','[$audioOut]','-c:a','aac','-b:a','192k']else '-an',
-      '-t',d,'-c:v','libx264','-preset',preview?'ultrafast':'veryfast','-crf',preview?'29':'21',
+      '-t',d,...H264EncoderPolicy.arguments(crf:preview?29:21,preset:preview?'ultrafast':'veryfast',maxEdge:w>h?w:h,fps:30),
       '-pix_fmt','yuv420p','-movflags','+faststart',output];
   }
 }

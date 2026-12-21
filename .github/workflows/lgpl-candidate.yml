@@ -4,6 +4,10 @@ on:
     branches: [design/modern-we-cut-ui]
     paths:
       - 'scripts/lgpl_candidate.py'
+      - 'lib/services/h264_encoder_policy.dart'
+      - 'tests/h264_encoder_policy_check.dart'
+      - 'tests/android_candidate_smoke.dart'
+      - 'scripts/run_android_candidate_qa.sh'
       - '.github/workflows/lgpl-candidate.yml'
   workflow_dispatch:
 permissions:
@@ -12,6 +16,7 @@ jobs:
   check-candidate:
     if: github.ref == 'refs/heads/design/modern-we-cut-ui'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,13 +102,32 @@ jobs:
           sha256sum pubspec.lock
       - name: Check Dart API compatibility (not codec parity)
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Verify stable and candidate encoder policies
+        run: dart run tests/h264_encoder_policy_check.dart
       - name: Compile isolated ARM64 candidate locally
-        run: flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=WE_CUT_LGPL_CANDIDATE=true
       - name: Check native candidate evidence and 16 KiB alignment
         run: |
           apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           python3 scripts/lgpl_candidate.py --audit "$apk"
           python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a
+      - name: Build isolated Android runtime test
+        run: flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_candidate_smoke.dart --dart-define=WE_CUT_LGPL_CANDIDATE=true
+      - name: Enable KVM on runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify actual candidate quality and graph compatibility
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/run_android_candidate_qa.sh
       - name: Remove isolated build output
         if: always()
         run: rm -rf build/app/outputs/flutter-apk

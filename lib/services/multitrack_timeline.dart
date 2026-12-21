@@ -1,3 +1,4 @@
+import 'h264_encoder_policy.dart';
 import 'media_intake_policy.dart';
 import 'dart:math' as math;
 import 'dart:convert';
@@ -273,7 +274,7 @@ class TimelineProxyRequest {
     return ['-y','-filter_threads','1','-threads','1','-ss',timelineSeconds(sourceStart),'-t',timelineSeconds(frames+2),...MediaIntakePolicy.inputOptions,'-i',file,
       '-map','0:v:0','-an','-sn','-dn','-vf',
       "setpts=PTS-STARTPTS,fps=30:start_time=0,scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(frames)},trim=end_frame=$frames,settb=1/30,setpts=N,fps=30",
-      '-frames:v','$frames','-c:v','libx264','-preset','ultrafast','-crf','27','-g','30','-keyint_min','30','-sc_threshold','0',
+      '-frames:v','$frames',...H264EncoderPolicy.arguments(crf:27,preset:'ultrafast',maxEdge:maxEdge,fps:30,fixedGop:true),
       '-threads','$encoderThreads','-pix_fmt','yuv420p','-movflags','+faststart',output];
   }
 }
@@ -517,7 +518,7 @@ class TimelineRenderPlan {
       'apad','atrim=end_sample=$samples','asetpts=N/SR/TB'];
     filters.add('${chain.join(',')}[outa]');
     args.addAll(['-filter_complex',filters.join(';'),'-map','[$lastVideo]','-map','[outa]',
-      '-c:v','libx264','-preset','veryfast','-crf',preview?'28':'23','-threads','$encoderThreads','-pix_fmt','yuv420p',
+      ...H264EncoderPolicy.arguments(crf:preview?28:23,maxEdge:w>h?w:h,fps:30),'-threads','$encoderThreads','-pix_fmt','yuv420p',
       '-c:a','aac','-ar','48000','-b:a','160k','-t',timelineSeconds(frames),'-movflags','+faststart',output]);
     return args;
   }

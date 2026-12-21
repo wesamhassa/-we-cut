@@ -21,19 +21,24 @@ def migrate(root):
     pub.write_text(text)
     print("Candidate dependency:", NEW, VERSION)
     count = 0
+    uncentralized = []
     for path in sorted((root / "lib").rglob("*.dart")):
         for i, line in enumerate(path.read_text().splitlines(), 1):
             for codec in sorted(set(CODECS.findall(line))):
                 count += 1
                 print(f"Feature migration required: {path.relative_to(root)}:{i}: {codec}")
-    print("GPL-dependent source locations (not yet replaced):", count)
+                if path.name != "h264_encoder_policy.dart":
+                    uncentralized.append(f"{path.relative_to(root)}:{i}: {codec}")
+    print("Source GPL identifiers (stable policy remains available):", count)
+    if (root / "lib/services/h264_encoder_policy.dart").exists() and uncentralized:
+        raise SystemExit("Codec callsites outside isolated policy: " + ", ".join(uncentralized))
     for folder in ("lib", "tests", "test"):
         for path in (root / folder).rglob("*.dart"):
             source = path.read_text()
             updated = source.replace("package:" + OLD + "/", "package:" + NEW + "/")
             if source != updated:
                 path.write_text(updated)
-    print("Candidate only: compile compatibility is not codec parity.")
+    print("Candidate only: compile with WE_CUT_LGPL_CANDIDATE=true; runtime tests and license review are required.")
 
 def digest_file(path):
     with path.open("rb") as handle:

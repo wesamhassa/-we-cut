@@ -1,3 +1,4 @@
+import 'h264_encoder_policy.dart';
 import 'media_intake_policy.dart';
 import 'brand_watermark.dart';
 
@@ -84,8 +85,7 @@ class ProExportPlan {
         if (format == 'webm') ...['-c:v','libvpx-vp9','-deadline','good','-cpu-used','4',
           '-b:v', videoKbps == 0 ? '0' : '${videoKbps}k', if(videoKbps==0)...['-crf','$crf']]
         else if (format == 'avi') ...['-c:v','mpeg4','-q:v','3']
-        else ...['-c:v','libx264','-preset','veryfast',
-          if(videoKbps==0)...['-crf','$crf'] else ...['-b:v','${videoKbps}k']],
+        else ...H264EncoderPolicy.arguments(crf:crf,videoKbps:videoKbps,maxEdge:maxEdge,fps:fps),
         '-pix_fmt','yuv420p',
         if (copyAudio) ...['-c:a','copy']
         else ...['-c:a',format == 'webm' ? 'libopus' : format == 'avi' ? 'libmp3lame' : 'aac','-b:a','${audioKbps}k'],
