@@ -115,6 +115,9 @@ jobs:
       - name: Install locked dependencies
         run: |
           git ls-files --error-unmatch pubspec.lock
+          # flutter create may regenerate the template lock even with --no-pub.
+          git show HEAD:pubspec.lock > pubspec.lock
+          git diff --exit-code -- pubspec.yaml
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
 
