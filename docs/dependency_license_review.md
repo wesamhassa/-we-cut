@@ -168,3 +168,32 @@ marker. The replacement evidence transport validates the complete
 report by SHA-256, without uploading APKs or changing approval flags.
 The reduced size and upstream source/notice evidence are not a legal
 or physical-device release approval.
+
+### On-device access to bundled native notices (2026-12-21)
+
+The owner specifically deferred the distribution model decision until
+after testing. The compliance JSON remains pending and unchanged.
+The existing software licenses screen now lazily includes the native
+FFmpeg notice entries, using a read-only Android channel over the
+assets already packaged by the candidate workflow (not a second copy).
+The channel accepts no caller-supplied path, checks manifest format,
+bounds total bytes and entry count, rejects duplicate/unsafe paths,
+and verifies size and SHA-256 for every asset before providing text.
+A missing or invalid bundle is reported honestly in the UI. This
+does not imply the stable GPL build is distribution-ready.
+
+The candidate QA requires the exact AAR identity, 72 files totaling
+672,371 raw bytes, the OpenH264 notice, rejection of caller arguments
+and registration of all 72 entries plus a provenance entry. The compact
+visual QA also checks the actual Flutter license registry. These are
+new runtime gates, not yet observed device results. No extra copy of
+native notices was added to the APK. Final size will be measured again.
+
+Evidence sources: FFmpeg's own recommended compliance checklist
+(https://ffmpeg.org/legal.html) calls for exact corresponding source,
+build instructions and a suitable linking/distribution arrangement.
+Cisco distinguishes its separately distributed binary module and
+source-built/redistributed OpenH264 in https://www.openh264.org/faq.html.
+Do not infer patent coverage from BSD code licensing or bundled notices.
+Source/relinking, codec/distribution, security and physical device gates
+remain unresolved; no legal clearance or publication authorization.

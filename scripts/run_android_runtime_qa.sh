@@ -53,6 +53,8 @@ from pathlib import Path
 report=json.loads(Path("qa-evidence/report.json").read_text())
 assert report["status"]=="passed" and len(report["exports"])==4
 assert report["encoder"]==os.environ["WE_CUT_QA_ENCODER"]
+assert report["native_notice_registry"] is True
+assert report["native_notice_count"]==(72 if os.environ["WE_CUT_QA_ENCODER"]=="libopenh264" else 0)
 assert all(report[k] is True for k in ("arabic_text_aspect","arabic_text_overlay","clean_output","pre_cancellation","source_unchanged"))
 assert len(report["benchmarks"])==2
 assert len(report["hybrid_benchmarks"])==4

@@ -235,3 +235,17 @@ landscape/portrait watermark, cancellation, 720p/1080p route comparisons
 and audio/frames, with only visual evidence eligible for artifact upload.
 Both APKs are removed from runner output; physical ARM device QA and
 distribution approval remain required.
+
+### Transient repository build failure and bounded retry (2026-12-21)
+
+The standard x86_64 job [157079313043](https://github.com/wesamhassa/-we-cut/actions/runs/50888783759/job/157079313043)
+failed before APK generation when Maven Central responded HTTP 429 to
+resolution of Kotlin Gradle plugins BOM 2.2.20. Flutter's built-in
+quick retry hit the same rate limit. This is a dependency transport
+failure, not evidence of an app regression. All APK build invocations
+now pass through a bounded three-attempt CI wrapper, retrying only a
+recognized transient failure in a dependency-resolution context and
+preserving the exact build arguments and final exit status. Compiler
+errors, missing artifacts, unrelated errors and cancellation are not
+retried. Nine deterministic host fixtures passed. No dependencies,
+release eligibility, signing or upload rules were changed.

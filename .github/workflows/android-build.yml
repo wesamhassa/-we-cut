@@ -307,10 +307,11 @@ jobs:
 
       - name: Verify and prepare exact Android NDK (bounded retry)
         run: |
+          python3 tests/flutter_apk_build_retry_check.py
           python3 tests/android_ndk_preflight_check.py
           bash scripts/prepare_android_ndk.sh
       - name: Build release APKs by architecture
-        run: flutter build apk --release --split-per-abi --no-pub
+        run: bash scripts/run_flutter_apk_build.sh --release --split-per-abi --no-pub
 
       - name: Measure architecture-specific package size
         run: python3 scripts/audit_split_packages.py build/app/outputs/flutter-apk
@@ -399,7 +400,7 @@ jobs:
           cp "$gradle" "$trial/build.gradle.kts"
           trap 'cp "$trial/build.gradle.kts" "$gradle"; rm -rf "$trial" build/app/outputs/flutter-apk' EXIT
           python3 scripts/configure_compact_packaging.py "$gradle"
-          flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub
           python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a --strict
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           "$signer" verify --print-certs "$apk"

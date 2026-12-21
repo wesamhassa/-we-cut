@@ -17,7 +17,7 @@ TRANSITIONS = {"cut","fade","black","white","wipeLeft","wipeRight","slideLeft","
 SMART = {"balance","denoise_silent","denoise_audio","sharpen","combined","stabilize_deflicker","chroma"}
 FORMATS = {"mov","mkv","avi","webm","mp3","m4a","wav","flac"}
 FLAGS = ("effect","transition","proxy","layers","smart","timeline","watermark","lossless_mask",
-         "person_composite","source_unchanged","platform_blur","timed_lut","filter_inventory_verified")
+         "person_composite","source_unchanged","platform_blur","timed_lut","filter_inventory_verified","native_notice_registry")
 
 
 def require(value, label):
@@ -59,6 +59,8 @@ def validated_report(path, digest):
     require(type(r["schema"]) is int and r["schema"] == 1 and r["status"] == "passed", "Invalid QA report schema/status")
     require(re.match(r"^n?8\.1\.3(?:$|[-+ ])",r["native_ffmpeg_version"]), "Unexpected native FFmpeg version")
     require(type(r["filter_count"]) is int and r["filter_count"] >= 12, "Native filter inventory missing")
+    require(r["native_notice_count"]==72 and r["native_notice_bytes"]==672371
+            and r["native_notice_aar_sha256"]=="ddd0a2db9d5611bd28dd1a872f6bb54d501355f2e2416f1d7e2ccce21fa15354", "Missing visible native notice evidence")
     require(all(r[key] is True for key in FLAGS), "Missing or failed feature evidence")
     require(exact_cases(r["effect_cases"],EFFECTS), "Incomplete effect coverage")
     require(exact_cases(r["transition_cases"],TRANSITIONS), "Incomplete transition coverage")

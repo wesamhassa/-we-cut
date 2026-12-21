@@ -9,8 +9,9 @@ import tempfile
 RUNNER = Path(__file__).resolve().parents[1] / "scripts/run_android_candidate_qa.sh"
 KEYS = ("effect", "transition", "proxy", "layers", "smart", "timeline",
         "watermark", "lossless_mask", "person_composite", "source_unchanged",
-        "platform_blur","timed_lut","filter_inventory_verified")
+        "platform_blur","timed_lut","filter_inventory_verified","native_notice_registry")
 REPORT_DATA = dict(schema=1,status="passed",native_ffmpeg_version="n8.1.3",filter_count=200,
+    native_notice_count=72,native_notice_bytes=672371,native_notice_aar_sha256="ddd0a2db9d5611bd28dd1a872f6bb54d501355f2e2416f1d7e2ccce21fa15354",
     exports=[dict(kbps=k,ssim=.98,frames=60,samples=96256,bytes=204800,elapsed_ms=1000) for k in (1000,2500)],
     formats=[dict(format=f,bytes=2000,elapsed_ms=200) for f in ("mov","mkv","avi","webm","mp3","m4a","wav","flac")],
     benchmarks=[dict(codec="libopenh264",repeat=i,width=1280,height=720,video_kbps=5000,

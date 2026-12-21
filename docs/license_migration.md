@@ -271,3 +271,17 @@ LGPL-candidate packaging. Both QA variants are built and installed in
 the isolated runner. Only screenshots and report may be archived;
 no APK is eligible for artifact publication. The source/relinking,
 patent/distribution and real-device gates remain pending.
+
+### Expose native license evidence without duplicating assets (2026-12-21)
+
+The candidate's already preserved AAR notices are now exposed to the
+standard application license registry through a lazy bounded Android
+read-only channel. The reader verifies each manifest path, length and
+SHA-256 and refuses caller arguments. Candidate runtime QA checks the
+pinned AAR identity, 72 entries, 672,371 raw bytes, OpenH264 attribution
+and complete registry entries. The stable build reports absence of
+verified native notices rather than making a compliance claim.
+These checks are pending actual Android execution. The owner deferred
+the distribution strategy decision until after testing, so no release
+approval fields or project license have been changed. Source/relinking
+and patent/distribution review remain required.

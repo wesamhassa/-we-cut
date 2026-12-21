@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import '../lib/services/native_notice_evidence.dart';
 import 'package:path_provider/path_provider.dart';
 import '../lib/main.dart' as app;
 import '../lib/screens/professional_export_screen.dart';
@@ -133,10 +135,16 @@ Future<void> _check() async {
     await ink(portraitArabic,dir,720,1280,.8,branded:true,cornerOnly:false,minAspect:2.3);
     await ffmpeg(['-ss','0.8','-i',arabic.path,'-frames:v','1','${dir.path}/arabic-frame.png']);
     await ffmpeg(['-ss','0.8','-i',sampleOutput!.path,'-frames:v','1','${dir.path}/watermark-frame.png']);
+    final nativeNotice=await NativeNoticeEvidence.load();
+    final count=nativeNotice?.entries.length??0;
+    require(H264EncoderPolicy.candidate?count==72:count==0,'Unexpected bundled native notice count');
+    final licenseEntries=await LicenseRegistry.licenses.where(
+      (entry)=>entry.packages.contains(NativeNoticeEvidence.packageLabel)).toList();
+    require(licenseEntries.length==count+1,'Native notices missing from app license registry');
     final benchmarks=await runEncodeBenchmark(dir,ffmpeg);
     final hybridBenchmarks=await runHybridRouteBenchmark(dir,ffmpeg);
     await File('${dir.path}/report.json').writeAsString(const JsonEncoder.withIndent('  ').convert({
-      'status':'passed','encoder':H264EncoderPolicy.name,'environment':'Android runtime; emulator timings are not physical-device benchmarks',
+      'status':'passed','encoder':H264EncoderPolicy.name,'native_notice_count':count,'native_notice_registry':true,'environment':'Android runtime; emulator timings are not physical-device benchmarks',
       'exports':rows,'benchmarks':benchmarks,'hybrid_benchmarks':hybridBenchmarks,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'arabic_text_aspect':true,'source_unchanged':true
     }),flush:true);
     debugPrint('WE_CUT_QA_PASS');

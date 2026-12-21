@@ -17,6 +17,7 @@ class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var personSegmentation: PersonSegmentationChannel? = null
     private var hybridExport: HybridExportChannel? = null
+    private var nativeNotices: NativeNoticeChannel? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -87,6 +88,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         personSegmentation = PersonSegmentationChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         hybridExport = HybridExportChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        nativeNotices = NativeNoticeChannel(assets, flutterEngine.dartExecutor.binaryMessenger)
         shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.wecut/share")
         shareChannel?.setMethodCallHandler { call, result ->
             if (call.method == "receive") receiveShared(result) else result.notImplemented()
@@ -108,6 +110,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        nativeNotices?.close()
+        nativeNotices = null
         hybridExport?.close()
         hybridExport = null
         personSegmentation?.close()
@@ -221,4 +225,3 @@ class MainActivity : FlutterActivity() {
         }
     }
 }
-

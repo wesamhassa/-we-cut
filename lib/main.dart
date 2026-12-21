@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'screens/home_screen.dart';
 import 'screens/audio_panel_screen.dart';
 import 'screens/video_panel_screen.dart';
+import 'services/native_notice_evidence.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -13,6 +14,8 @@ void main() {
       yield LicenseEntryWithLineBreaks([entry.key], await rootBundle.loadString(entry.value));
     }
   });
+
+  LicenseRegistry.addLicense(NativeNoticeEvidence.licenseEntries);
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

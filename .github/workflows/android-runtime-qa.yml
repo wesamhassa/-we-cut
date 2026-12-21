@@ -19,7 +19,12 @@ on:
       - 'lib/screens/professional_export_screen.dart'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      - 'android/app/src/main/kotlin/com/wecut/we_cut/NativeNoticeChannel.kt'
+      - 'android/app/src/main/kotlin/com/wecut/we_cut/MainActivity.kt'
+      - 'lib/services/native_notice_evidence.dart'
       - 'scripts/prepare_android_ndk.sh'
+      - 'scripts/run_flutter_apk_build.sh'
+      - 'tests/flutter_apk_build_retry_check.py'
       - 'scripts/prepare_android_emulator.sh'
       - 'tests/android_emulator_preflight_check.py'
       - 'tests/android_ndk_preflight_check.py'
@@ -126,10 +131,11 @@ jobs:
         run: python3 scripts/configure_compact_packaging.py android/app/build.gradle.kts
       - name: Verify and prepare exact Android NDK (bounded retry)
         run: |
+          python3 tests/flutter_apk_build_retry_check.py
           python3 tests/android_ndk_preflight_check.py
           bash scripts/prepare_android_ndk.sh
       - name: Build local QA entrypoint for x86-64 emulator
-        run: flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_runtime_smoke.dart
+        run: bash scripts/run_flutter_apk_build.sh --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_runtime_smoke.dart
       - name: Verify actual debug package compression mode
         run: python3 scripts/package_size_experiment.py build/app/outputs/flutter-apk/app-x86_64-debug.apk --abi x86_64 --verify-mode ${{ matrix.packaging }}
       - name: Enable KVM on runner

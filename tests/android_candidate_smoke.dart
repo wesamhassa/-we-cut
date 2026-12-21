@@ -9,10 +9,12 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../lib/services/effects_plan.dart';
 import '../lib/services/effects_render_service.dart';
 import '../lib/services/native_filter_policy.dart';
+import '../lib/services/native_notice_evidence.dart';
 import '../lib/services/ffmpeg_service.dart';
 import '../lib/services/h264_encoder_policy.dart';
 import '../lib/services/layer_render_plan.dart';
@@ -107,6 +109,24 @@ Future<void> checkCandidate() async {
     print('WE_CUT_CANDIDATE_FILTERS ${jsonEncode({'count':available.length,'required':requiredFilters.toList(),'missing':missing.toList()})}');
     require(missing.isEmpty,'Missing native candidate filters: $missing');
     require(!available.contains('eq')&&!available.contains('hqdn3d')&&!available.contains('boxblur'),'Unexpected candidate GPL filter');
+    stage('native_notice_reader');
+    final noticeEvidence=(await NativeNoticeEvidence.load())??(throw StateError('Candidate missing native notice manifest'));
+    require(noticeEvidence.coordinate=='com.antonkarpenko:ffmpeg-kit-full:2.3.0'&&
+      noticeEvidence.aarSha256=='ddd0a2db9d5611bd28dd1a872f6bb54d501355f2e2416f1d7e2ccce21fa15354'&&
+      noticeEvidence.entries.length==72,'Native notice identity/count mismatch');
+    final noticeBytes=noticeEvidence.entries.fold<int>(0,(n,e)=>n+e.byteCount);
+    require(noticeBytes==672371,'Native notice byte total mismatch');
+    require(noticeEvidence.entries.any((e)=>e.path.toLowerCase().contains('openh264')),'OpenH264 notice not visible');
+    var rejectedCallerPath=false;
+    try {
+      await NativeNoticeEvidence.channel.invokeMethod<Object?>('read',{'path':'../unrelated'});
+    } on PlatformException catch(e) {
+      rejectedCallerPath=e.code=='INVALID_ARGUMENTS';
+    }
+    require(rejectedCallerPath,'Native notice reader accepted caller supplied arguments');
+    final registryEntries=await NativeNoticeEvidence.licenseEntries().toList();
+    require(registryEntries.length==noticeEvidence.entries.length+1,'Native license registry did not expose all files');
+    print('WE_CUT_NATIVE_NOTICES_VISIBLE ${noticeEvidence.entries.length} files, $noticeBytes bytes');
     final root=await getApplicationDocumentsDirectory();
     final dir=await Directory(root.path).createTemp('candidate_');
     cleanup=dir;
@@ -334,6 +354,8 @@ Future<void> checkCandidate() async {
     final report=<String,Object>{
       'schema':1,'status':'passed','native_ffmpeg_version':nativeVersion,
       'filter_count':available.length,'filter_inventory_verified':true,
+      'native_notice_count':noticeEvidence.entries.length,'native_notice_bytes':noticeBytes,
+      'native_notice_aar_sha256':noticeEvidence.aarSha256,'native_notice_registry':true,
       'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,
       'effect':true,'transition':true,'effect_cases':effectCases,'transition_cases':transitionCases,
       'platform_blur':true,'timed_lut':true,'denoise_quality':noiseReport,
