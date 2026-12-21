@@ -35,8 +35,9 @@ while (( SECONDS-started < suite_timeout )); do
     grep 'WE_CUT_CANDIDATE_STAGE' <<<"$log" || true
     printf '%s\n' "$report"
     QA_REPORT="$report" python3 - <<'PY'
-import json,os
+import json,os,re
 r=json.loads(os.environ["QA_REPORT"])
+assert re.match(r"^n?8\.1\.3(?:$|[-+ ])",r["native_ffmpeg_version"])
 assert len(r["exports"])==2 and len(r["formats"])==8 and len(r["benchmarks"])==2
 assert r["implicit_quality"]["target_kbps"]==667 and r["implicit_quality"]["ssim"]>=.90
 assert set(r["smart_cases"])=={"balance","denoise_silent","denoise_audio","sharpen","combined","stabilize_deflicker","chroma"}

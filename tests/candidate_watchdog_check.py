@@ -8,7 +8,7 @@ import tempfile
 RUNNER = Path(__file__).resolve().parents[1] / "scripts/run_android_candidate_qa.sh"
 KEYS = ("effect", "transition", "proxy", "layers", "smart", "timeline",
         "watermark", "lossless_mask", "person_composite", "source_unchanged")
-REPORT = json.dumps(dict(exports=[{}, {}], formats=[{}] * 8, benchmarks=[{}, {}],
+REPORT = json.dumps(dict(native_ffmpeg_version='n8.1.3',exports=[{}, {}], formats=[{}] * 8, benchmarks=[{}, {}],
                          implicit_quality=dict(target_kbps=667,ssim=.95),
                          smart_cases=['balance','denoise_silent','denoise_audio','sharpen','combined','stabilize_deflicker','chroma'],
                          **dict.fromkeys(KEYS, True)))

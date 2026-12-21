@@ -6,11 +6,17 @@ on:
       - 'scripts/lgpl_candidate.py'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      - 'scripts/prepare_android_ndk.sh'
+      - 'scripts/prepare_android_emulator.sh'
+      - 'tests/android_emulator_preflight_check.py'
+      - 'tests/android_ndk_preflight_check.py'
       - 'lib/services/brand_watermark.dart'
       - 'lib/services/pro_export_plan.dart'
       - 'lib/services/pro_export_service.dart'
       - 'lib/services/smart_edit_plan.dart'
       - 'scripts/audit_android_licenses.py'
+      - 'scripts/audit_ffmpeg_native_payload.py'
+      - 'tests/ffmpeg_native_payload_check.py'
       - 'scripts/audit_flutter_engine_licenses.py'
       - 'tests/flutter_engine_license_check.py'
       - 'docs/licenses/flutter-engine-95122026668/LICENSE'
@@ -119,8 +125,18 @@ jobs:
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Verify stable and candidate encoder policies
         run: dart run tests/h264_encoder_policy_check.dart
+      - name: Verify and prepare exact Android NDK (bounded retry)
+        run: |
+          python3 tests/android_ndk_preflight_check.py
+          bash scripts/prepare_android_ndk.sh
       - name: Compile isolated ARM64 candidate locally
         run: flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=WE_CUT_LGPL_CANDIDATE=true
+      - name: Preserve exact candidate AAR licenses and rebuild isolated ARM64
+        run: |
+          python3 tests/ffmpeg_native_payload_check.py
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --prepare android/app/src/main/assets/wecut_ffmpeg_notices
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk --require-notices
       - name: Check native candidate evidence and 16 KiB alignment
         run: |
           apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
@@ -133,11 +149,17 @@ jobs:
           python3 scripts/audit_flutter_engine_licenses.py --graph "$RUNNER_TEMP/candidate-flutter-graph.txt" --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
       - name: Build isolated Android runtime test
         run: flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_candidate_smoke.dart --dart-define=WE_CUT_LGPL_CANDIDATE=true
+      - name: Check candidate emulator binary and packaged native notices
+        run: python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk build/app/outputs/flutter-apk/app-x86_64-debug.apk --require-notices
       - name: Enable KVM on runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Prepare emulator SDK (bounded retry)
+        run: |
+          python3 tests/android_emulator_preflight_check.py
+          bash scripts/prepare_android_emulator.sh
       - name: Verify actual candidate quality and graph compatibility
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:

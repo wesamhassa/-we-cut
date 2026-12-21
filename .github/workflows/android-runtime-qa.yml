@@ -15,6 +15,10 @@ on:
       - 'lib/screens/professional_export_screen.dart'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      - 'scripts/prepare_android_ndk.sh'
+      - 'scripts/prepare_android_emulator.sh'
+      - 'tests/android_emulator_preflight_check.py'
+      - 'tests/android_ndk_preflight_check.py'
       - 'scripts/run_android_runtime_qa.sh'
       - 'scripts/configure_compact_packaging.py'
       - 'scripts/package_size_experiment.py'
@@ -116,6 +120,10 @@ jobs:
       - name: Configure isolated compact debug package
         if: ${{ matrix.packaging == 'compact' }}
         run: python3 scripts/configure_compact_packaging.py android/app/build.gradle.kts
+      - name: Verify and prepare exact Android NDK (bounded retry)
+        run: |
+          python3 tests/android_ndk_preflight_check.py
+          bash scripts/prepare_android_ndk.sh
       - name: Build local QA entrypoint for x86-64 emulator
         run: flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_runtime_smoke.dart
       - name: Verify actual debug package compression mode
@@ -125,6 +133,10 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Prepare emulator SDK (bounded retry)
+        run: |
+          python3 tests/android_emulator_preflight_check.py
+          bash scripts/prepare_android_emulator.sh
       - name: Test actual Android runtime and capture screenshots
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:

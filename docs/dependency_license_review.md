@@ -129,3 +129,17 @@ license in the notices of actual built APKs. This is stronger provenance
 evidence, not a change to the four unresolved POM statuses and not a
 complete license audit of the precompiled engine or patent clearance.
 Release approval remains pending.
+
+### Follow-up native evidence gate (2026-12-21)
+
+The exact resolved stable AAR and isolated candidate AAR are now
+audited against native libraries actually packaged in the ABI APKs.
+The candidate additionally preserves the AAR notices in generated
+assets, verifying the individual content hashes and provenance in
+the ARM64 and x86_64 packages. The fixture suite validates missing,
+altered and unsafe entries. Stable full-gpl:2.2.3 did not expose
+embedded native notices in the earlier AAR audit. The additional
+evidence does not change any compliance approval flag, resolve the
+four incomplete Maven POM declarations, establish source/relinking
+compliance, or clear third-party codec/patent obligations. Review the
+new CI evidence before release; no APK is published by these tests.

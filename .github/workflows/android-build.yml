@@ -125,6 +125,7 @@ jobs:
         run: |
           python3 tests/dependency_inventory_check.py
           python3 tests/android_license_evidence_check.py
+          python3 tests/ffmpeg_native_payload_check.py
           python3 tests/flutter_engine_license_check.py
           python3 tests/split_package_check.py
           python3 tests/package_size_experiment_check.py
@@ -185,7 +186,6 @@ jobs:
             echo 'Desktop FFmpeg unavailable; running plan checks only.'
             dart run tests/pro_export_plan_check.dart
           fi
-
       - name: Verify text overlay aspect ratio in real FFmpeg
         run: dart run tests/text_overlay_geometry_check.dart
       - name: Check WE CUT watermark and clean source preservation
@@ -302,6 +302,10 @@ jobs:
           "$RUNNER_TEMP/wecut-model-test/bin/python" -m pip install --quiet "numpy==1.26.4" "ai-edge-litert==1.4.0"
           "$RUNNER_TEMP/wecut-model-test/bin/python" tests/person_model_check.py
 
+      - name: Verify and prepare exact Android NDK (bounded retry)
+        run: |
+          python3 tests/android_ndk_preflight_check.py
+          bash scripts/prepare_android_ndk.sh
       - name: Build release APKs by architecture
         run: flutter build apk --release --split-per-abi --no-pub
 
@@ -363,6 +367,12 @@ jobs:
             --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
             --apk build/app/outputs/flutter-apk/app-x86_64-release.apk
 
+      - name: Record exact stable FFmpeg AAR and packaged native library identity
+        run: |
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full-gpl:2.2.3 \
+            --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-x86_64-release.apk
       - name: Upload APK
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
         uses: actions/upload-artifact@v4

@@ -170,3 +170,18 @@ These are emulator metrics, not physical ARM device certification.
 Only screenshots/reports (never APKs) may be uploaded by this QA workflow.
 Adoption also requires the separately signed ARM64 compact trial to pass
 byte-identical payload comparison and strict compatibility checks.
+
+### Follow-up: SDK download failures and compact QA (2026-12-21)
+
+The standard x86_64 runtime job in [run 50875482412](https://github.com/wesamhassa/-we-cut/actions/runs/50875482412/job/157033153158)
+failed during the NDK 28.2.13676358 download (Premature EOF), before app
+execution. The compact debug job ([157033152540](https://github.com/wesamhassa/-we-cut/actions/runs/50875482412/job/157033152540))
+successfully built an 82,851,577-byte x86_64 debug APK with all 13 native
+libraries compressed (89,716,192 bytes uncompressed native payload).
+The emulator download then failed (Premature EOF / ADB connection
+refused), before installation. This is a build/compression result, not
+runtime success or the measured ARM64 release size. CI now preflights
+the exact NDK and emulator/image prerequisites with bounded download
+retries and verifies the expected installed files. Fixture tests exercise
+success, transient failure, persistent failure and incomplete downloads.
+The compact trial remains isolated; release packaging is unchanged.

@@ -190,3 +190,28 @@ metadata is still incomplete; native FFmpeg wrapper version reconciliation,
 source/relinking, codec obligations and distribution review remain open.
 
 Local desktop regression of the bounded combined smart graph against a two-second FFV1 source with one second of audio produced 60 video frames, exactly 2.000 seconds of video and AAC, and 96,256 decoded mono samples. This verifies finite padding and duration on the host with x264; it does not prove the Android OpenH264 hang has been fixed.
+
+### Native provenance and candidate notice preservation (2026-12-21)
+
+The isolated candidate workflow now extracts the exact resolved
+com.antonkarpenko:ffmpeg-kit-full:2.3.0 AAR's notice/license entries
+into generated Android assets and rebuilds the candidate. It verifies
+their hashes and provenance manifest inside the actual ARM64 and x86_64
+APKs and records the AAR-to-APK hash mapping of each FFmpeg native
+library, excluding the potentially shared libc++_shared.so. Missing
+core/native entries or bundled notices fail the audit; differing hashes
+are recorded for transform review, not assumed to prove source identity.
+The earlier stable full-gpl:2.2.3 AAR had no embedded native notice
+entries; the stable package is audited but not cleared for distribution.
+
+The candidate's AAR notice names upstream FFmpeg n8.1.3 and wrapper
+source revision e6cd910cd7043399bfdf9b1ddedfc034cf571cc8.
+The exact upstream API distinguishes the wrapper getVersion() from
+native getFFmpegVersion():
+https://github.com/sk3llo/ffmpeg-kit/blob/e6cd910cd7043399bfdf9b1ddedfc034cf571cc8/android/ffmpeg-kit-android-lib/src/main/java/com/arthenica/ffmpegkit/FFmpegKitConfig.java
+The earlier wrapper startup banner is not proof of the FFmpeg codec
+version. Runtime QA now records the native version explicitly and requires
+it to match the declared 8.1.3 release before adoption. This is a new
+gate, not yet an observed pass. Source/relinking obligations, exact
+native transforms, codec patent questions and complete distribution
+review remain outstanding.

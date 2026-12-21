@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
@@ -91,6 +92,9 @@ Future<void> checkCandidate() async {
   try {
     stage('candidate_setup');
     require(H264EncoderPolicy.candidate,'Candidate build flag missing');
+    stage('native_version_evidence');
+    final nativeVersion=((await FFmpegKitConfig.getFFmpegVersion())??'').trim();
+    print('WE_CUT_NATIVE_FFMPEG_VERSION $nativeVersion');
     final root=await getApplicationDocumentsDirectory();
     final dir=await Directory(root.path).createTemp('candidate_');
     cleanup=dir;
@@ -162,7 +166,7 @@ Future<void> checkCandidate() async {
       } finally {if(await output.exists())await output.delete();}
     }
     final benchmarks=await runEncodeBenchmark(dir,ff,onStage:stage);
-    print('WE_CUT_CANDIDATE_QUALITY ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks})}');
+    print('WE_CUT_CANDIDATE_QUALITY ${jsonEncode({'native_ffmpeg_version':nativeVersion,'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks})}');
 
     // Exercise the migrated effect graph, transition graph and proxy output.
     final effect=File('${dir.path}/effect.mp4');
@@ -260,7 +264,8 @@ Future<void> checkCandidate() async {
     }
     require(sha256.convert(await src.readAsBytes()).toString()==hash,'Original source changed');
     stage('validate_final_report');
-    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
+    require(RegExp(r'^n?8\.1\.3(?:$|[-+ ])').hasMatch(nativeVersion),'Native FFmpeg version differs from AAR source notice: $nativeVersion');
+    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'native_ffmpeg_version':nativeVersion,'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
       'proxy':true,'layers':true,'smart':true,'smart_cases':smartCases.keys.toList(),'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true})}');
     print('WE_CUT_CANDIDATE_PASS');
   } catch(error,stack) {
