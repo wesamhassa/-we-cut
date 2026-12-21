@@ -242,6 +242,9 @@ class FFmpegService {
     bool removeSilence = false,
     double noiseReduction = 0,
     double fadeSeconds = 0,
+    Duration? rangeStart,
+    Duration? rangeEnd,
+    Duration? sourceDuration,
   }) async {
     await _validateInputFile(input);
     if (!await _hasAudioStream(input)) {
@@ -276,7 +279,56 @@ class FFmpegService {
       throw ArgumentError('اختر معالجة واحدة على الأقل.');
     }
     final out = await _buildOutputPath('speech_clean', 'wav', folder: 'audio');
-    return _execute('-y -i "$input" -map 0:a:0 -vn -af "${filters.join(',')}" -ar 48000 -c:a pcm_s16le "$out"', out);
+    if (rangeStart == null && rangeEnd == null) {
+      return _execute('-y -i "$input" -map 0:a:0 -vn -af "${filters.join(',')}" -ar 48000 -c:a pcm_s16le "$out"', out);
+    }
+    if (rangeStart == null || rangeEnd == null || sourceDuration == null ||
+        rangeStart < Duration.zero || rangeEnd > sourceDuration ||
+        rangeEnd - rangeStart < const Duration(milliseconds: 200) || removeSilence) {
+      throw ArgumentError('نطاق المعالجة غير صالح أو يتضمن تغيير المدة.');
+    }
+    String seconds(Duration d) => (d.inMicroseconds / 1000000).toStringAsFixed(6);
+    final start = seconds(rangeStart);
+    final end = seconds(rangeEnd);
+    final hasBefore = rangeStart > Duration.zero;
+    final hasAfter = rangeEnd < sourceDuration;
+    final count = 1 + (hasBefore ? 1 : 0) + (hasAfter ? 1 : 0);
+    if (count == 1) {
+      return _execute('-y -i "$input" -map 0:a:0 -vn -af "${filters.join(',')}" -ar 48000 -c:a pcm_s16le "$out"', out);
+    }
+    final labels = [if (hasBefore) '[pre]', '[selected]', if (hasAfter) '[post]'];
+    final graph = <String>['[0:a:0]asplit=$count${labels.join()}'];
+    const format = 'aresample=48000,aformat=sample_fmts=fltp';
+    final outputs = <String>[];
+    if (hasBefore) {
+      graph.add('[pre]atrim=end=$start,asetpts=PTS-STARTPTS,$format[p]');
+      outputs.add('[p]');
+    }
+    graph.add('[selected]atrim=start=$start:end=$end,asetpts=PTS-STARTPTS,${filters.join(',')},$format[m]');
+    outputs.add('[m]');
+    if (hasAfter) {
+      graph.add('[post]atrim=start=$end,asetpts=PTS-STARTPTS,$format[q]');
+      outputs.add('[q]');
+    }
+    graph.add('${outputs.join()}concat=n=$count:v=0:a=1[out]');
+    return _execute('-y -i "$input" -filter_complex "${graph.join(';')}" -map "[out]" -vn -ar 48000 -c:a pcm_s16le "$out"', out);
+  }
+
+  /// Static frequency/time view of up to 60 seconds to limit mobile RAM use.
+  static Future<File> audioSpectrogram({
+    required String input,
+    required Duration start,
+    required Duration duration,
+  }) async {
+    await _validateInputFile(input);
+    if (start < Duration.zero || duration <= Duration.zero ||
+        duration > const Duration(seconds: 60)) {
+      throw ArgumentError('مدة تحليل الطيف غير صالحة.');
+    }
+    final out = await _buildOutputPath('spectrum', 'png', folder: 'preview');
+    return _execute('-y -ss ${_formatTimestamp(start)} -t ${_formatTimestamp(duration)} -i "$input" '
+        '-filter_complex "[0:a:0]aresample=22050,showspectrumpic=s=960x360:legend=1:scale=log:color=intensity[v]" '
+        '-map "[v]" -frames:v 1 -an -c:v png -threads 1 "$out"', out);
   }
 
   static Future<File> convertFormat({
