@@ -41,6 +41,8 @@ on:
       - 'scripts/run_android_candidate_qa.sh'
       - 'scripts/validate_android_candidate_report.py'
       - 'scripts/run_android_runtime_qa.sh'
+      - 'scripts/validate_high_resolution_report.py'
+      - 'tests/high_resolution_report_check.py'
       - 'tests/android_runtime_smoke.dart'
       - 'lib/main.dart'
       - 'lib/screens/home_screen.dart'
@@ -55,7 +57,7 @@ jobs:
   check-candidate:
     if: github.ref == 'refs/heads/design/modern-we-cut-ui'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,6 +69,8 @@ jobs:
           cache: true
       - name: Exercise QA watchdog failure and cleanup paths
         run: python3 tests/candidate_watchdog_check.py
+      - name: Check high-resolution evidence gate
+        run: python3 tests/high_resolution_report_check.py
       - name: Generate Android platform files
         run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
 

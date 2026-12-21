@@ -29,6 +29,8 @@ on:
       - 'tests/android_emulator_preflight_check.py'
       - 'tests/android_ndk_preflight_check.py'
       - 'scripts/run_android_runtime_qa.sh'
+      - 'scripts/validate_high_resolution_report.py'
+      - 'tests/high_resolution_report_check.py'
       - 'scripts/configure_compact_packaging.py'
       - 'scripts/package_size_experiment.py'
       - '.github/workflows/android-runtime-qa.yml'
@@ -39,7 +41,7 @@ jobs:
   emulator:
     if: github.ref == 'refs/heads/design/modern-we-cut-ui'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +55,8 @@ jobs:
           channel: stable
           flutter-version: '3.50.3'
           cache: true
+      - name: Check high-resolution evidence gate
+        run: python3 tests/high_resolution_report_check.py
       - name: Generate Android platform files
         run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
 

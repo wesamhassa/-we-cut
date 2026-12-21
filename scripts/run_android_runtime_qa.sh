@@ -42,7 +42,7 @@ wait_for WE_CUT_QA_HOME_READY 60
 adb exec-out screencap -p > qa-evidence/home.png
 wait_for WE_CUT_QA_EXPORT_READY 90
 adb exec-out screencap -p > qa-evidence/export.png
-wait_for WE_CUT_QA_PASS 240
+wait_for WE_CUT_QA_PASS 420
 for name in report.json arabic-frame.png watermark-frame.png; do
   adb exec-out run-as com.wecut.we_cut cat "app_flutter/WE_CUT/qa/$name" > "qa-evidence/$name"
   test -s "qa-evidence/$name"
@@ -73,4 +73,5 @@ for p in Path("qa-evidence").glob("*.png"):
 assert len(list(Path("qa-evidence").glob("*.png")))==4
 print(json.dumps(report,indent=2))
 PY
+python3 scripts/validate_high_resolution_report.py qa-evidence/report.json
 echo "QA checked the local emulator only; no APK upload."

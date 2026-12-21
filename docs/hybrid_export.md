@@ -249,3 +249,60 @@ preserving the exact build arguments and final exit status. Compiler
 errors, missing artifacts, unrelated errors and cancellation are not
 retried. Nine deterministic host fixtures passed. No dependencies,
 release eligibility, signing or upload rules were changed.
+
+
+### Native 1080p/4K export gate and conservative SDR optimization (2026-12-21)
+
+The preceding isolated candidate run
+[50888781199](https://github.com/wesamhassa/-we-cut/actions/runs/50888781199/job/157079296461)
+passed candidate runtime, full effect/transition compatibility, visual evidence
+and license metadata audit. Its compact signed development ARM64 package was
+37,719,187 bytes, compared with 39,151,719 bytes for the preceding successful
+[stable compact build](https://github.com/wesamhassa/-we-cut/actions/runs/50888781271/job/157079297116).
+The candidate's unbranded 1080p/30 four-second AVC fixture gave mean SSIM
+0.994130075, 2742 ms forced FFmpeg versus 2822 ms automatic (FFmpeg fallback).
+Neither result establishes physical-device hardware speed, licensing clearance
+or final package size. Distribution decision remains deferred.
+
+For the new high-resolution gate, both the stable/compact and isolated
+candidate visual runners exercise real 1920x1080/30 (4 seconds) and
+3840x2160/30 (2 seconds) motion/audio exports with the original WE CUT
+watermark, forced software and automatic routes. Require exact geometry and
+frame count, native-size per-frame comparisons over the motion region, mean
+SSIM >= 0.90 and minimum frame SSIM >= 0.85, decoded audio duration, progress
+monotonicity, fast-start MP4, proportional logo ink at three times, source
+streaming digest and cancellation during active 4K encoding with no new
+export file left behind. Record route, elapsed time, output bytes, and an
+optional process-lifetime RSS high-water mark (not per-job or phone RAM).
+High-resolution test evidence is mandatory; no APK artifact is published and
+the existing low-resolution, native graph and license tests are retained.
+
+The software path can now blend the original logo directly in the final
+8-bit YUV420 format on explicitly tagged limited-range BT.709 SDR sources
+with a long edge of at least 1920 pixels. Unknown, HDR, full-range, RGB,
+non-BT.709 and low-resolution sources retain the original automatic-format
+graph. A single optional probe is shared with candidate bitrate calibration;
+a failed optional probe retains the original graph. No encoder option,
+resolution, artwork, codec, dependency, or packaging payload is removed.
+Pre-cancelled jobs skip source/storage I/O; invalid native fast-start output
+skips a redundant media probe before fallback.
+
+Local Linux FFmpeg 7.1.6/x264 experiment, 60 frames, two repetitions per
+format route, identical generated approximated logo artwork and consistent
+tagged BT.709 motion/audio inputs. These are **host filter experiments only**,
+not Android tests and not tests of the application's exact generated PNG:
+
+| Resolution | Original auto-format mean time | Direct YUV420 mean time | SSIM original/direct (motion region) |
+|---|---:|---:|---:|
+| 1080p | 0.730 s | 0.615 s | 0.999003 / 0.999562 |
+| UHD 4K | 2.413 s | 2.021 s | 0.999024 / 0.999605 |
+
+Second-by-second checks on the host's untagged comparison fixtures also
+confirmed the logo was in the same corner; Android CI must independently
+measure the true generated logo and confirm all route/quality assertions.
+The validation gate's host fixture checks accept three valid reports and
+reject 16 corrupt/incomplete cases. Current production Android build/size
+and the new 4K results are pending; previous stable build was blocked by
+repeated Maven Central HTTP 429 even after bounded retries. Do not select a
+final package until the new CI gates, real-device verification and owner
+license/distribution decisions are complete.

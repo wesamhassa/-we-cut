@@ -59,7 +59,14 @@ class ProExportPlan {
     return audioKbps * durationMs / 8000000 * 1.03;
   }
 
-  List<String> arguments(String input, String output,{int? encoderThreads, String? watermarkPath, int sourceEdge=0, int sourceFps=0}) {
+  /// Strictly tagged, limited-range 8-bit BT.709 SDR sources only. Untagged,
+  /// HDR, full-range, RGB and other color spaces retain the original graph.
+  static bool directWatermarkEligible(Map? properties) =>
+      properties?['pix_fmt']=='yuv420p'&&properties?['color_range']=='tv'&&
+      properties?['color_space']=='bt709'&&properties?['color_transfer']=='bt709'&&
+      properties?['color_primaries']=='bt709';
+
+  List<String> arguments(String input, String output,{int? encoderThreads, String? watermarkPath, int sourceEdge=0, int sourceFps=0, bool directYuv420Watermark=false}) {
     validate();
     if (encoderThreads!=null&&(encoderThreads<1||encoderThreads>2))throw const FormatException('Invalid thread budget');
     if (input.isEmpty || output.isEmpty || input == output) {
@@ -79,7 +86,7 @@ class ProExportPlan {
           : "scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2";
       final filter = '$scale${fps == 0 ? '' : ',fps=$fps'}';
       args.addAll([
-        if (watermark) ...['-filter_complex_threads','1','-filter_complex',BrandWatermark.graph(filter),'-map','[branded]']
+        if (watermark) ...['-filter_complex_threads','1','-filter_complex',BrandWatermark.graph(filter,directYuv420:directYuv420Watermark),'-map','[branded]']
         else ...['-map','0:v:0','-vf',filter],
         '-map','0:a:0?',
         if (format == 'webm') ...['-c:v','libvpx-vp9','-deadline','good','-cpu-used','4',

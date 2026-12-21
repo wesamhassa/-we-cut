@@ -90,10 +90,10 @@ class BrandWatermark {
 
   /// The long edge is already scaled by the caller. Use 18% of the displayed
   /// width, bounded by height for unusually wide video, and 3.5% margins.
-  static String graph(String baseFilter) =>
+  static String graph(String baseFilter,{bool directYuv420=false}) =>
       "[0:v:0]$baseFilter[base];[1:v:0][base]scale2ref="
       "w='max(2,trunc(min(iw*0.18,ih*0.5)/2)*2)':"
       "h='max(2,trunc(ow*120/384/2)*2)'[logo][video];"
       "[logo]setsar=1[mark];[video][mark]overlay=x=W-w-W*0.035:"
-      "y=H-h-H*0.035:format=auto,format=yuv420p[branded]";
+      "y=H-h-H*0.035:format=${directYuv420 ? 'yuv420' : 'auto'},format=yuv420p[branded]";
 }

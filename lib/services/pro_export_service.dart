@@ -21,9 +21,9 @@ import 'brand_watermark.dart';
 
 class ProExportMedia {
   const ProExportMedia(this.durationMs, this.hasVideo, this.hasAudio, this.bytes,
-      {this.sourceEdge=0,this.sourceFps=0});
-  final int durationMs, bytes, sourceEdge, sourceFps;
-  final bool hasVideo, hasAudio;
+      {this.sourceEdge=0,this.sourceFps=0,this.sourceWidth=0,this.sourceHeight=0,this.directYuv420Watermark=false});
+  final int durationMs, bytes, sourceEdge, sourceFps, sourceWidth, sourceHeight;
+  final bool hasVideo, hasAudio, directYuv420Watermark;
 
   static Future<ProExportMedia> probe(File file) async {
     if (!await file.exists() || await file.length() == 0) {
@@ -37,12 +37,15 @@ class ProExportMedia {
       throw Exception('تعذر قراءة مدة الملف.');
     }
     final streams = info.getStreams();
-    var edge=0, fps=0;
+    var edge=0, fps=0, sourceWidth=0, sourceHeight=0;
+    var directYuv420=false;
     // Match the first video stream selected by the software export plan.
     for(final stream in streams) {
       if(stream.getType()!='video')continue;
       final width=stream.getWidth()??0, height=stream.getHeight()??0;
-      if(width>0&&height>0)edge=math.max(width,height);
+      if(width>0&&height>0){edge=math.max(width,height);sourceWidth=width;sourceHeight=height;}
+      final properties=stream.getAllProperties();
+      directYuv420=ProExportPlan.directWatermarkEligible(properties);
       final parts=(stream.getAverageFrameRate()??'').split('/');
       final numerator=double.tryParse(parts.first);
       final denominator=parts.length==2?double.tryParse(parts[1]):1.0;
@@ -55,7 +58,7 @@ class ProExportMedia {
     return ProExportMedia((seconds * 1000).round(),
         streams.any((s) => s.getType() == 'video'),
         streams.any((s) => s.getType() == 'audio'), await file.length(),
-        sourceEdge:edge,sourceFps:fps);
+        sourceEdge:edge,sourceFps:fps,sourceWidth:sourceWidth,sourceHeight:sourceHeight,directYuv420Watermark:directYuv420);
   }
 }
 
@@ -68,6 +71,7 @@ class ProExportJob {
   ProExportJob({this.allowHardware = true});
   final bool allowHardware;
   bool hardwareAttempted = false;
+  bool optimizedWatermark = false;
   final Stopwatch _clock = Stopwatch();
   Duration get elapsed => _clock.elapsed;
   int? _sessionId;
@@ -128,6 +132,7 @@ class ProExportJob {
     final guard=RenderResourceGuard(PersonMaskBridge.deviceStatus);
     try {
       plan.validate();
+      if (_cancelled) throw const ProExportCancelled();
       await MediaIntakePolicy.inspect(input,maxFileBytes:null);
       final estimate=plan.estimatedMb;
       final policy=await guard.start(estimatedOutputBytes:estimate==null?null:(estimate*1000000).ceil(),onBlocked:(_){
@@ -166,8 +171,10 @@ class ProExportJob {
           // Independently validate the completed native output before exposing it.
           try{
             ok=await _ensureFastStart(output,guard);
-            final result=await ProExportMedia.probe(output);
-            ok=ok&&HybridExportPolicy.validOutput(plan,durationMs:result.durationMs,hasVideo:result.hasVideo,hasAudio:result.hasAudio);
+            if(ok){
+              final result=await ProExportMedia.probe(output);
+              ok=HybridExportPolicy.validOutput(plan,durationMs:result.durationMs,hasVideo:result.hasVideo,hasAudio:result.hasAudio);
+            }
           }catch(_){ok=false;}
           guard.check();
           if(_cancelled)throw const ProExportCancelled();
@@ -181,20 +188,30 @@ class ProExportJob {
         // Only delete this job's explicitly generated output; never touch input.
         if(await output.exists())await output.delete();
       }
-      // Only the isolated implicit-rate H.264 experiment needs extra geometry.
-      // The shipped x264 branch and user-requested bitrates remain unchanged.
+      // Reuse one source probe for implicit candidate bitrate and conservative
+      // high-resolution SDR watermark optimization. Unknown metadata leaves
+      // the established graph unchanged rather than risking color changes.
       ProExportMedia? calibration;
-      if(H264EncoderPolicy.candidate&&plan.video&&plan.videoKbps==0&&
-          !['avi','webm'].contains(plan.format)){
-        calibration=await ProExportMedia.probe(input);
+      final rateCalibration=H264EncoderPolicy.candidate&&plan.video&&plan.videoKbps==0&&
+          !['avi','webm'].contains(plan.format);
+      final checkWatermark=plan.watermark&&(plan.maxEdge==0||plan.maxEdge>=1920);
+      if(rateCalibration||checkWatermark){
+        if(rateCalibration){
+          calibration=await ProExportMedia.probe(input);
+        }else{
+          try{calibration=await ProExportMedia.probe(input);}catch(_){}
+        }
         guard.check();
         if(_cancelled)throw const ProExportCancelled();
       }
+      optimizedWatermark=checkWatermark&&(calibration?.sourceEdge??0)>=1920&&
+          (calibration?.directYuv420Watermark??false);
       final base=last;
       final completed = Completer<FFmpegSession>();
       final session = await FFmpegKit.executeWithArgumentsAsync(
         plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads,watermarkPath:watermarkFile?.path,
-            sourceEdge:calibration?.sourceEdge??0,sourceFps:calibration?.sourceFps??0),
+            sourceEdge:calibration?.sourceEdge??0,sourceFps:calibration?.sourceFps??0,
+            directYuv420Watermark:optimizedWatermark),
         (session) { if (!completed.isCompleted) completed.complete(session); },
         null,
         (stats) {

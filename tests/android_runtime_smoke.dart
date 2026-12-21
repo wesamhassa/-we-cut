@@ -143,9 +143,10 @@ Future<void> _check() async {
     require(licenseEntries.length==count+1,'Native notices missing from app license registry');
     final benchmarks=await runEncodeBenchmark(dir,ffmpeg);
     final hybridBenchmarks=await runHybridRouteBenchmark(dir,ffmpeg);
+    final highResolution=await runHighResolutionBenchmark(dir,ffmpeg);
     await File('${dir.path}/report.json').writeAsString(const JsonEncoder.withIndent('  ').convert({
       'status':'passed','encoder':H264EncoderPolicy.name,'native_notice_count':count,'native_notice_registry':true,'environment':'Android runtime; emulator timings are not physical-device benchmarks',
-      'exports':rows,'benchmarks':benchmarks,'hybrid_benchmarks':hybridBenchmarks,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'arabic_text_aspect':true,'source_unchanged':true
+      'exports':rows,'benchmarks':benchmarks,'hybrid_benchmarks':hybridBenchmarks,'high_resolution':highResolution,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'arabic_text_aspect':true,'source_unchanged':true
     }),flush:true);
     debugPrint('WE_CUT_QA_PASS');
   } catch(error,stack) {

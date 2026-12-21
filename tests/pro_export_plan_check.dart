@@ -16,6 +16,20 @@ Future<Map<String, dynamic>> probe(String path) async {
 }
 
 Future<void> main(List<String> args) async {
+  final tagged=<String,String>{'pix_fmt':'yuv420p','color_range':'tv','color_space':'bt709',
+    'color_transfer':'bt709','color_primaries':'bt709'};
+  check(ProExportPlan.directWatermarkEligible(tagged),'Tagged SDR route rejected');
+  check(!ProExportPlan.directWatermarkEligible(null),'Unknown color metadata accepted');
+  for(final entry in {'pix_fmt':'yuv420p10le','color_range':'pc','color_space':'bt2020nc',
+      'color_transfer':'smpte2084','color_primaries':'bt2020'}.entries){
+    check(!ProExportPlan.directWatermarkEligible({...tagged,entry.key:entry.value}),'Incompatible color metadata accepted');
+  }
+  final branded=ProExportPlan(video:true,format:'mp4',durationMs:2000,hasAudio:true,
+    maxEdge:3840,watermark:true);
+  check(branded.arguments('in','out',watermarkPath:'logo').any((x)=>x.contains('format=auto,format=yuv420p')),
+    'Original watermark path changed');
+  check(branded.arguments('in','out',watermarkPath:'logo',directYuv420Watermark:true)
+    .any((x)=>x.contains('format=yuv420,format=yuv420p')),'Direct SDR path absent');
   final target = ProExportPlan.bitrateForSize(25, 60000, 192)!;
   final budget = ProExportPlan(video:true, format:'mp4', durationMs:60000,
     hasAudio:true, videoKbps:target);
