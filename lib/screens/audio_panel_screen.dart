@@ -1040,6 +1040,55 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     }
   }
 
+  void _applyVoicePreset(String preset) {
+    setState(() {
+      _eqGains.setAll(0, switch (preset) {
+        'lecture' => <double>[-3, -1, 2, 3, 1],
+        'recitation' => <double>[-1, 0, 1, 1, 0],
+        'narration' => <double>[-2, 1, 1, 2, 0],
+        _ => <double>[0, 0, 0, 0, 0],
+      });
+      _reverbMix = 0;
+      _reverbRoom = 0.5;
+      _outputVolume = 1.0;
+      _extraEffects.setAll(0, [0, 0, 0, preset == 'lecture' ? 8.0 : 0.0, 1, 1]);
+    });
+    _scheduleLiveEffects();
+  }
+
+  Future<void> _openSpeechCleanup() async {
+    if (_isProcessing || _importedAudioFile == null) return;
+    bool normalize = true;
+    bool silence = false;
+    bool noise = false;
+    bool fade = false;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
+        title: const Text('تنقية التسجيل'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          SwitchListTile(title: const Text('توحيد مستوى الصوت'), value: normalize, onChanged: (v) => refresh(() => normalize = v)),
+          SwitchListTile(title: const Text('تقليل الضوضاء'), value: noise, onChanged: (v) => refresh(() => noise = v)),
+          SwitchListTile(title: const Text('دخول وخروج تدريجي'), value: fade, onChanged: (v) => refresh(() => fade = v)),
+          SwitchListTile(title: const Text('اختصار فترات الصمت'), subtitle: const Text('يغير التوقيت؛ لا ينصح به للتلاوات أو النصوص المتزامنة.'), value: silence, onChanged: (v) => refresh(() => silence = v)),
+          const Text('يُنشأ ملف جديد دون تعديل الأصل.'),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: normalize || silence || noise || fade ? () => Navigator.pop(ctx, true) : null, child: const Text('تنفيذ')),
+        ],
+      )),
+    );
+    if (!mounted || accepted != true || _importedAudioFile == null || _isProcessing) return;
+    await _runAudioOperation(() => FFmpegService.cleanSpeech(
+      input: _importedAudioFile!.path,
+      normalize: normalize,
+      removeSilence: silence,
+      noiseReduction: noise ? 8 : 0,
+      fadeSeconds: fade ? 0.25 : 0,
+    ), 'تنقية التسجيل');
+  }
+
   Widget _buildAudioEffectsPanel() {
     if (_importedAudioFile == null) return const SizedBox.shrink();
     return _sectionCard(
@@ -1048,6 +1097,12 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const Text('إعدادات صوتية جاهزة', style: TextStyle(fontWeight: FontWeight.bold)),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final entry in const {'lecture': 'خطبة / درس', 'recitation': 'تلاوة', 'narration': 'تعليق صوتي', 'neutral': 'محايد'}.entries)
+              ActionChip(label: Text(entry.value), onPressed: _isProcessing ? null : () => _applyVoicePreset(entry.key)),
+          ]),
+          OutlinedButton.icon(onPressed: _isProcessing ? null : _openSpeechCleanup, icon: const Icon(Icons.auto_fix_high), label: const Text('تنقية التسجيل وتوحيد الصوت')),
           SwitchListTile(title: const Text('معاينة تلقائية أثناء الضبط'), subtitle: const Text('قد يستغرق تحديث الصوت وقتاً حسب طول الملف'), value: _liveEffects, onChanged: _isProcessing ? null : _toggleLiveEffects),
           Text('مستوى صوت التصدير: ${(_outputVolume * 100).round()}%'),
           Slider(value: _outputVolume, min: 0, max: 1, divisions: 100, onChanged: _isProcessing ? null : (v) { setState(() => _outputVolume = v); _scheduleLiveEffects(); }),
