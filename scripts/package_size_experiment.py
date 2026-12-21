@@ -11,7 +11,7 @@ NATIVE = re.compile(r"lib/([^/]+)/[^/]+\.so")
 DEX = re.compile(r"classes(?:[0-9]+)?\.dex")
 
 
-def inventory(path):
+def inventory(path, expected_abi='arm64-v8a'):
     payload, groups, libs = {}, {}, []
     with zipfile.ZipFile(path) as apk:
         names = set()
@@ -24,7 +24,7 @@ def inventory(path):
                 continue
             native = NATIVE.fullmatch(name)
             if native:
-                if native.group(1) != "arm64-v8a":
+                if native.group(1) != expected_abi:
                     raise ValueError("Unexpected ABI: " + native.group(1))
                 lib = name.rsplit("/", 1)[1]
                 group = ("ffmpeg" if lib.startswith(("libav", "libsw", "libffmpegkit"))
@@ -51,6 +51,15 @@ def inventory(path):
         raise ValueError("Incomplete APK payload")
     return {"apk_bytes": path.stat().st_size, "groups": groups, "payload": payload, "libs": libs}
 
+
+def verify_packaging(path, abi, compressed):
+    data=inventory(path,abi)
+    expected=zipfile.ZIP_DEFLATED if compressed else zipfile.ZIP_STORED
+    if not all(method==expected for _,_,method in data["libs"]):
+        raise ValueError("Native packaging mode did not match request")
+    return {"apk_bytes":data["apk_bytes"], "abi":abi, "compressed":compressed,
+            "native_libraries":len(data["libs"]),
+            "native_raw_bytes":sum(size for _,size,_ in data["libs"])}
 
 def compare(standard, compact):
     a, b = inventory(standard), inventory(compact)
@@ -80,6 +89,13 @@ def compare(standard, compact):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("standard", type=Path)
-    p.add_argument("compact", type=Path)
+    p.add_argument("compact", type=Path, nargs="?")
+    p.add_argument("--verify-mode", choices=["standard","compact"])
+    p.add_argument("--abi", default="arm64-v8a")
     args = p.parse_args()
-    print("WE_CUT_PACKAGING_COMPARISON " + json.dumps(compare(args.standard, args.compact), sort_keys=True))
+    if args.verify_mode:
+        if args.compact is not None:p.error("Provide one APK with --verify-mode")
+        print("WE_CUT_PACKAGING_MODE "+json.dumps(verify_packaging(args.standard,args.abi,args.verify_mode=="compact"),sort_keys=True))
+    else:
+        if args.compact is None:p.error("Provide both APKs for comparison")
+        print("WE_CUT_PACKAGING_COMPARISON " + json.dumps(compare(args.standard, args.compact), sort_keys=True))

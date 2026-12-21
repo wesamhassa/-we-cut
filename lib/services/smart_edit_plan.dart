@@ -67,13 +67,14 @@ class SmartEditPlan {
     return "${commands.isEmpty?'':"sendcmd=c='${commands.join(';')}',"}drawbox@tracked=x=${x(initial)}:y=${y(initial)}:w=$bw:h=$bh:c=yellow:t=${math.max(2,w~/320)}:enable='lt(t,${_sec(end)})'";
   }
 
-  List<String> arguments(String output){
+  List<String> arguments(String output,{int encoderThreads=2}){
     validate();
+    if(encoderThreads<1||encoderThreads>2)throw const FormatException('Invalid thread budget');
     if(output.isEmpty||output==source||output==backgroundImage)throw const FormatException('Invalid output');
     final preview=previewStartMs!=null;
     final size=preview?canvas.half():canvas;
     final w=size.width,h=size.height,d=_sec(durationMs);
-    final args=<String>['-y','-filter_complex_threads','1',if(preview)...['-ss',_sec(offset)],...MediaIntakePolicy.inputOptions,'-i',source];
+    final args=<String>['-y','-filter_complex_threads','1','-threads','1',if(preview)...['-ss',_sec(offset)],...MediaIntakePolicy.inputOptions,'-i',source];
     final filters=<String>[
       'setpts=PTS-STARTPTS','scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2',
       'pad=$w:$h:(ow-iw)/2:(oh-ih)/2','setsar=1','fps=30','format=yuv420p',
@@ -92,7 +93,7 @@ class SmartEditPlan {
       final key=keyScreen==KeyScreen.green?'0x00ff00':'0x0000ff';
       graph.add("[base]format=yuva420p,chromakey=$key:${_n(similarity)}:${_n(softness)}${despill?',format=rgba,despill=type=$screen:mix=0.5,format=yuva420p':''}[fg]");
       if(backdrop==SmartBackdrop.image){
-        args.addAll(['-loop','1','-framerate','30',...MediaIntakePolicy.inputOptions,'-i',backgroundImage!]);
+        args.addAll(['-threads','1','-loop','1','-framerate','30',...MediaIntakePolicy.inputOptions,'-i',backgroundImage!]);
         graph.add('[1:v:0]scale=$w:$h:force_original_aspect_ratio=increase,crop=$w:$h,setsar=1,fps=30,format=yuv420p,trim=duration=$d[bg]');
       }else{
         final color=switch(backdrop){SmartBackdrop.dark=>'0x16202b',SmartBackdrop.white=>'white',SmartBackdrop.blue=>'0x0066bb',SmartBackdrop.image=>throw StateError('Invalid background')};
@@ -103,10 +104,10 @@ class SmartEditPlan {
     }
     final tracking=_trackingFilter(w,h);
     if(tracking!=null){graph.add('[$video]$tracking[tracked]');video='tracked';}
-    if(hasAudio)graph.add('[0:a:0]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration=$d,asetpts=PTS-STARTPTS[a]');
+    if(hasAudio)graph.add('[0:a:0]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_len=${durationMs*48},atrim=end_sample=${durationMs*48},asetpts=PTS-STARTPTS[a]');
     return [...args,'-filter_complex',graph.join(';'),'-map','[$video]',
       if(hasAudio)...['-map','[a]','-c:a','aac','-b:a','192k']else '-an','-t',d,
       ...H264EncoderPolicy.arguments(crf:preview?29:21,preset:preview?'ultrafast':'veryfast',maxEdge:w>h?w:h,fps:30),
-      '-pix_fmt','yuv420p','-movflags','+faststart',output];
+      '-threads','$encoderThreads','-pix_fmt','yuv420p','-movflags','+faststart',output];
   }
 }

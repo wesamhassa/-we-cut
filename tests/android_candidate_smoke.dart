@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -47,7 +48,7 @@ Future<File> qaExport(ProExportJob job,File src,ProExportPlan plan,void Function
   stage('export_${plan.format}_${plan.videoKbps}kbps_mark_${plan.watermark}');
   return job.run(src,plan,progress);
 }
-Future<void> ff(List<String> args) async {
+Future<void> ff(List<String> args,{bool diagnostic=false}) async {
   final command=List<String>.of(args);
   // Null muxer writes no bytes; avoid the Android process stdout entirely.
   if(command.isNotEmpty&&command.last=='-'&&command.contains('null')) {
@@ -57,7 +58,29 @@ Future<void> ff(List<String> args) async {
   final inputAt=command.indexOf('-i');
   final input=inputAt>=0&&inputAt+1<command.length?fileName(command[inputAt+1]):'none';
   stage('native_${output}_from_$input');
-  final session=await FFmpegKit.executeWithArguments(['-nostdin','-v','error','-y',...command]);
+  final FFmpegSession session;
+  if(diagnostic) {
+    // Retain native progress/short log messages for the isolated smart graph.
+    // The runner watchdog kills only the QA process if this still stalls.
+    final done=Completer<FFmpegSession>();
+    final throttle=Stopwatch()..start();
+    await FFmpegKit.executeWithArgumentsAsync(
+      ['-nostdin','-v','info','-y',...command],
+      (s){if(!done.isCompleted)done.complete(s);},
+      (log){
+        final message=(log.getMessage()??'').trim();
+        if(message.isNotEmpty)print('WE_CUT_SMART_NATIVE $message');
+      },
+      (stats){
+        if(throttle.elapsedMilliseconds>=1000){
+          print('WE_CUT_SMART_PROGRESS ms=${stats.getTime()}');
+          throttle.reset();
+        }
+      });
+    session=await done.future;
+  } else {
+    session=await FFmpegKit.executeWithArguments(['-nostdin','-v','error','-y',...command]);
+  }
   if(!ReturnCode.isSuccess(await session.getReturnCode())) {
     throw StateError('Native FFmpeg failed: ${await session.getLogsAsString()}');
   }
@@ -139,6 +162,7 @@ Future<void> checkCandidate() async {
       } finally {if(await output.exists())await output.delete();}
     }
     final benchmarks=await runEncodeBenchmark(dir,ff,onStage:stage);
+    print('WE_CUT_CANDIDATE_QUALITY ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks})}');
 
     // Exercise the migrated effect graph, transition graph and proxy output.
     final effect=File('${dir.path}/effect.mp4');
@@ -162,9 +186,6 @@ Future<void> checkCandidate() async {
       baseHasAudio:true,keepBaseAudio:true,visuals:[VisualLayer(source:src.path,isVideo:true,
         sourceDurationMs:2000,startMs:200,endMs:1200,from:const LayerTransform(.1,.1,.35),to:const LayerTransform(.7,.7,.35))],
       audio:[]).arguments(layer.path));
-    final smart=File('${dir.path}/smart.mp4');
-    await ff(SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),
-      hasAudio:true,denoise:.2,sharpness:.2,balance:.1).arguments(smart.path));
     final timeline=File('${dir.path}/timeline.mp4');
     final project=TimelineProject(clips:[
       TimelineClip(id:'first',file:src.path,label:'A',track:TimelineTrack.video,sourceFrames:60,inFrame:0,outFrame:30,hasAudio:true),
@@ -172,9 +193,9 @@ Future<void> checkCandidate() async {
         effect:VideoEffectKind.warm,transition:TransitionKind.fade,transitionFrames:9),
     ]);
     await ff(TimelineRenderPlan(project:project,originalCanvas:const LayerCanvas(640,360)).arguments(timeline.path));
-    for(final output in [layer,smart,timeline]){
+    for(final output in [layer,timeline]){
       final info=await qaProbe(output);
-      require(info.hasVideo&&info.hasAudio,'Candidate layer/smart/timeline missing tracks');
+      require(info.hasVideo&&info.hasAudio,'Candidate layer/timeline missing tracks');
       await ff(['-i',output.path,'-f','null','-']);
     }
 
@@ -216,10 +237,31 @@ Future<void> checkCandidate() async {
     await ff(plan.arguments(manifest.path,composite.path,compressed:true));
     final compositeInfo=await qaProbe(composite);
     require(compositeInfo.hasVideo&&compositeInfo.hasAudio&&(compositeInfo.durationMs-1000).abs()<150,'Candidate mask composite streams/duration');
+    print('WE_CUT_CANDIDATE_PARTIAL ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,'proxy':true,'layers':true,'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true})}');
+    // A smart-filter stall must identify the individual graph and must not
+    // hide the independently verified timeline, mask and watermark stages.
+    final smartCases=<String,SmartEditPlan>{
+      'balance':SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),hasAudio:true,balance:.1),
+      'denoise_silent':SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),hasAudio:false,denoise:.2),
+      'denoise_audio':SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),hasAudio:true,denoise:.2),
+      'sharpen':SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),hasAudio:true,sharpness:.2),
+      'combined':SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),hasAudio:true,denoise:.2,sharpness:.2,balance:.1),
+      'stabilize_deflicker':SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),hasAudio:true,stabilize:true,deflicker:true),
+      'chroma':SmartEditPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),hasAudio:true,keyScreen:KeyScreen.green),
+    };
+    for(final entry in smartCases.entries){
+      final output=File('${dir.path}/smart_${entry.key}.mp4');
+      await ff(entry.value.arguments(output.path,encoderThreads:1),diagnostic:true);
+      final actual=await qaProbe(output);
+      require(actual.hasVideo&&actual.hasAudio==entry.value.hasAudio&&
+        (actual.durationMs-2000).abs()<150,'Smart ${entry.key} duration/tracks');
+      await ff(['-i',output.path,'-f','null','-']);
+      print('WE_CUT_SMART_CHECK ${entry.key} passed');
+    }
     require(sha256.convert(await src.readAsBytes()).toString()==hash,'Original source changed');
     stage('validate_final_report');
     print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
-      'proxy':true,'layers':true,'smart':true,'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true})}');
+      'proxy':true,'layers':true,'smart':true,'smart_cases':smartCases.keys.toList(),'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true})}');
     print('WE_CUT_CANDIDATE_PASS');
   } catch(error,stack) {
     print('WE_CUT_CANDIDATE_FAIL stage=$_previousStage error=$error');

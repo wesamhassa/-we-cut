@@ -9,7 +9,15 @@ adb shell wm density 420
 # Exercise app startup and font rendering without a network connection.
 adb shell svc wifi disable
 adb shell svc data disable
+start_ms=$(date +%s%3N)
 adb install -r "$apk"
+echo "WE_CUT_INSTALL_MS $(( $(date +%s%3N) - start_ms ))"
+code_path="$(adb shell pm path com.wecut.we_cut | tr -d '\r' | sed -n 's/^package:\(.*\)\/base.apk$/\1/p' | head -1)"
+# This is code-directory disk use only, not total installed data or physical phone measurement.
+if [[ -n "$code_path" ]]; then
+  echo "WE_CUT_CODE_DIRECTORY_KIB"
+  adb shell run-as com.wecut.we_cut du -sk "$code_path" || true
+fi
 adb logcat -c
 adb shell am start -W -n com.wecut.we_cut/.MainActivity
 mkdir -p qa-evidence

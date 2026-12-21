@@ -9,7 +9,11 @@ on:
       - 'lib/services/brand_watermark.dart'
       - 'lib/services/pro_export_plan.dart'
       - 'lib/services/pro_export_service.dart'
+      - 'lib/services/smart_edit_plan.dart'
       - 'scripts/audit_android_licenses.py'
+      - 'scripts/audit_flutter_engine_licenses.py'
+      - 'tests/flutter_engine_license_check.py'
+      - 'docs/licenses/flutter-engine-95122026668/LICENSE'
       - 'tests/android_license_evidence_check.py'
       - 'tests/android_encode_benchmark.dart'
       - 'lib/services/h264_encoder_policy.dart'
@@ -122,6 +126,11 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           python3 scripts/lgpl_candidate.py --audit "$apk"
           python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a
+      - name: Verify Flutter engine license in candidate ARM64 package
+        run: |
+          python3 tests/flutter_engine_license_check.py
+          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain) > "$RUNNER_TEMP/candidate-flutter-graph.txt"
+          python3 scripts/audit_flutter_engine_licenses.py --graph "$RUNNER_TEMP/candidate-flutter-graph.txt" --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
       - name: Build isolated Android runtime test
         run: flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_candidate_smoke.dart --dart-define=WE_CUT_LGPL_CANDIDATE=true
       - name: Enable KVM on runner

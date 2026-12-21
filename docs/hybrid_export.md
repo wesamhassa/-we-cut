@@ -136,3 +136,37 @@ New results remain pending until CI finishes; physical ARM devices are
 still required before making acceleration, power or quality promises.
 
 Reconfirmed stable build [50871201458](https://github.com/wesamhassa/-we-cut/actions/runs/50871201458) completed successfully: ARM64 81,457,559 bytes, ARMv7 103,010,665 bytes, x86_64 75,100,241 bytes. Original watermark, split compatibility and dependency audits passed. APK upload was skipped. This predates the compact-package experiment.
+
+
+## 2026-12-21 — packaging trial correction and verified runtime baseline
+
+[Stable build 50872610081](https://github.com/wesamhassa/-we-cut/actions/runs/50872610081)
+compiled all standard ABI packages and passed normal audits:
+ARM64 81,457,559 bytes; ARMv7 103,010,665; x86_64 75,165,777.
+The development-only compact step failed **before building**: the generated
+Gradle project has two `android { }` blocks because MediaPipe adds an
+Android resources block. No compressed APK size was measured in that run.
+The corrected helper appends a separate supported DSL block in the
+temporary build, refuses an existing packaging override, and is
+regression-tested against multiple Android blocks. Release configuration
+remains standard; no APK upload.
+
+[Stable Android runtime 50872609916](https://github.com/wesamhassa/-we-cut/actions/runs/50872609916)
+passed every smoke/visual check. Moving AVC/AAC 4-second fixtures:
+
+| Resolution | Route requested | Actual route | elapsed ms | mean SSIM | frames | decoded mono samples | output bytes |
+|---|---|---|---:|---:|---:|---:|---:|
+|720p|software|FFmpeg|2023|0.9986017417|120|192512|2480863|
+|720p|automatic|FFmpeg fallback|2047|0.9986017417|120|192512|2480863|
+|1080p|software|FFmpeg|3944|0.9976987083|120|192512|4059608|
+|1080p|automatic|FFmpeg fallback|3956|0.9976987083|120|192512|4059608|
+
+The emulator provides no verified real hardware acceleration gain.
+The visual QA workflow now has independent standard and compact x86_64
+debug jobs, verifies actual native ZIP method, records install time,
+startup output and code-directory storage if readable, and runs identical
+watermark, Arabic, quality, audio and original-source assertions.
+These are emulator metrics, not physical ARM device certification.
+Only screenshots/reports (never APKs) may be uploaded by this QA workflow.
+Adoption also requires the separately signed ARM64 compact trial to pass
+byte-identical payload comparison and strict compatibility checks.

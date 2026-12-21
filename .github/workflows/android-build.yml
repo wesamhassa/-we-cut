@@ -125,6 +125,7 @@ jobs:
         run: |
           python3 tests/dependency_inventory_check.py
           python3 tests/android_license_evidence_check.py
+          python3 tests/flutter_engine_license_check.py
           python3 tests/split_package_check.py
           python3 tests/package_size_experiment_check.py
           python3 tests/lgpl_candidate_check.py
@@ -357,6 +358,10 @@ jobs:
             --apk build/app/outputs/flutter-apk/app-x86_64-release.apk \
             --model android/app/src/main/assets/wecut_selfie_segmenter.tflite \
             --output "$RUNNER_TEMP/wecut-dependency-inventory.json" "${args[@]}"
+          python3 scripts/audit_flutter_engine_licenses.py --graph "$RUNNER_TEMP/wecut-gradle-deps.txt" \
+            --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-x86_64-release.apk
 
       - name: Upload APK
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
@@ -380,13 +385,7 @@ jobs:
           cp "$apk" "$trial/standard.apk"
           cp "$gradle" "$trial/build.gradle.kts"
           trap 'cp "$trial/build.gradle.kts" "$gradle"; rm -rf "$trial" build/app/outputs/flutter-apk' EXIT
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("android/app/build.gradle.kts")
-          text = p.read_text()
-          assert text.count("android {") == 1 and "useLegacyPackaging" not in text
-          p.write_text(text.replace("android {", "android {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }", 1))
-          PY
+          python3 scripts/configure_compact_packaging.py "$gradle"
           flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
           python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a --strict
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"

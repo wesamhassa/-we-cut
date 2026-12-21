@@ -100,3 +100,32 @@ JAR/AAR license and notice hashes. It rejects ambiguous cached parent
 versions and never infers an SPDX identifier from filenames. New
 counts depend on the next CI dependency cache. The pending release
 compliance gate and owner/qualified-review requirements are unchanged.
+
+
+## Exact Flutter engine evidence, 2026-12-21
+
+The stable [50872610081](https://github.com/wesamhassa/-we-cut/actions/runs/50872610081)
+and candidate [50872609956](https://github.com/wesamhassa/-we-cut/actions/runs/50872609956)
+audits now report 136 directly declared, 7 inherited, 4 unresolved Maven
+POM licenses. The unresolved coordinates are four official Flutter
+artifacts (arm64_v8a_release, armeabi_v7a_release, x86_64_release and
+flutter_embedding_release), all at
+1.0.0-95122026668d749d712dbdb069255e7385e5029f.
+
+The exact upstream revision was verified against the official Flutter
+repository, including its engine license (Git blob
+c6823b81eb845db89cee59cbbc7ee0b0b63d86ec):
+https://github.com/flutter/flutter/blob/95122026668d749d712dbdb069255e7385e5029f/engine/src/flutter/LICENSE
+The exact text is preserved at docs/licenses/flutter-engine-95122026668/LICENSE
+(SHA-256 89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9).
+It was verified as fully present, whitespace normalized, in the earlier
+locally inspected test APK's gzip-compressed
+assets/flutter_assets/NOTICES.Z (SHA-256
+ee1123faf709776ae7584a2167b23181f1fe021b2eeafe9b05f70d4d271e2cb4,
+1,460,626 decompressed bytes). Flutter, Dart and Skia attribution
+markers were present. The new CI gate matches all four resolved
+coordinates to the pinned engine revision and verifies the exact source
+license in the notices of actual built APKs. This is stronger provenance
+evidence, not a change to the four unresolved POM statuses and not a
+complete license audit of the precompiled engine or patent clearance.
+Release approval remains pending.

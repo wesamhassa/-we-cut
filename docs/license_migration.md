@@ -157,3 +157,36 @@ distinct from a module's explicitly declared license. The previously
 reported unresolved count remains historical until the next runner
 audit. This cannot settle native source/version reconciliation,
 provenance, patent or distribution obligations.
+
+
+## 2026-12-21 — diagnosed candidate runtime blocker
+
+[50871201431](https://github.com/wesamhassa/-we-cut/actions/runs/50871201431)
+and [50872609956](https://github.com/wesamhassa/-we-cut/actions/runs/50872609956)
+both reached the combined SmartEditPlan native graph, which stalled for
+120 seconds. Earlier stages completed, including the explicit rates,
+format decodes, 720p repeat benchmark, effect, transition, proxy and
+layer command. The second run also reached and passed the source-aware
+implicit-rate assertions before processing other formats. The cause of
+the smart filter stall is not yet established. Candidate ARM64 compile
+79,342,135 bytes; the package is not approved or published.
+
+To reduce the risk of unbounded graph processing, SmartEditPlan now
+uses one decode thread and at most two encode threads, plus a finite
+audio padding and trim sample budget of 48 samples per millisecond
+at 48 kHz. No filter, output duration setting, or editorial feature is
+removed. Candidate tests check timeline, watermark and lossless masks
+before smart filtering; partial evidence is logged without claiming a
+pass. Separate balance, silent denoise, audio denoise, sharpen, combined,
+stabilization/deflicker and chroma cases must pass independently. The
+isolated smart FFmpeg test uses per-session native logs/progress to locate
+a remaining hang. Candidate adoption is blocked until the whole suite passes.
+
+Both updated inventories report 136 direct, 7 inherited and 4 unresolved
+Maven POM declarations. The four share the Flutter engine revision
+95122026668d749d712dbdb069255e7385e5029f; exact upstream engine
+license and packaged notice evidence are audited separately. Maven
+metadata is still incomplete; native FFmpeg wrapper version reconciliation,
+source/relinking, codec obligations and distribution review remain open.
+
+Local desktop regression of the bounded combined smart graph against a two-second FFV1 source with one second of audio produced 60 video frames, exactly 2.000 seconds of video and AAC, and 96,256 decoded mono samples. This verifies finite padding and duration on the host with x264; it does not prove the Android OpenH264 hang has been fixed.

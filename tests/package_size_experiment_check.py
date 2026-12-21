@@ -5,10 +5,20 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from package_size_experiment import compare
+from package_size_experiment import compare, verify_packaging
+from configure_compact_packaging import configure
 
 
 class PackageExperimentCheck(unittest.TestCase):
+    def test_gradle_multiple_android_blocks(self):
+        source='android {\n    defaultConfig { minSdk = 24 }\n}\nandroid {\n    androidResources { noCompress += "tflite" }\n}\n'
+        updated=configure(source)
+        self.assertTrue(updated.startswith(source.rstrip()))
+        self.assertEqual(updated.count("useLegacyPackaging = true"),1)
+        with self.assertRaises(ValueError):
+            configure(updated)
+        with self.assertRaises(ValueError):
+            configure("plugins {}")
     def test_comparison_and_payload_rejection(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "standard.apk", Path(tmp) / "compact.apk"
@@ -23,6 +33,9 @@ class PackageExperimentCheck(unittest.TestCase):
             make(a)
             make(b, compressed=True)
             result = compare(a, b)
+            self.assertEqual(verify_packaging(b, "arm64-v8a", True)["native_libraries"], 1)
+            with self.assertRaises(ValueError):
+                verify_packaging(b, "arm64-v8a", False)
             self.assertEqual(result["identical_native_libraries"], 1)
             self.assertEqual(result["identical_payload_entries"], 3)
             self.assertGreater(result["download_savings_bytes"], 0)

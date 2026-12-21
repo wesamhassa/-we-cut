@@ -62,6 +62,10 @@ Future<void> main(List<String> args)async{
   final plan=SmartEditPlan(source:'video.mp4',sourceMs:2000,canvas:canvas,hasAudio:true,keyScreen:KeyScreen.green,track:track);
   check(plan.requiredFilters.containsAll(['chromakey','overlay','despill','sendcmd','drawbox']),'Capability list');
   rejects(()=>plan.arguments('video.mp4'));
+  rejects(()=>plan.arguments('out.mp4',encoderThreads:8));
+  final bounded=plan.arguments('out.mp4',encoderThreads:1);
+  check(bounded.join(' ').contains('apad=whole_len=96000,atrim=end_sample=96000'),'Finite exact audio sample budget');
+  check(bounded.where((v)=>v=='-threads').length>=2&&bounded[bounded.lastIndexOf('-threads')+1]=='1','Bounded decode and encode threads');
   rejects(()=>SmartEditPlan(source:'in',sourceMs:2000,canvas:canvas,hasAudio:false,stabilize:true,track:track).validate());
   rejects(()=>const SmartEditPlan(source:'in',sourceMs:2000,canvas:canvas,hasAudio:false,keyScreen:KeyScreen.green,backdrop:SmartBackdrop.image).validate());
   final sample=SmartEditPlan(source:'in',sourceMs:2000,canvas:canvas,hasAudio:false,track:track,previewStartMs:800);
