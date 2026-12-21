@@ -124,6 +124,14 @@ jobs:
             dart run tests/effects_check.dart
           fi
 
+      - name: Check visual layers, keyframes and audio mix
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/layer_check.dart --smoke
+          else
+            dart run tests/layer_check.dart
+          fi
+
       - name: Build release APK
         run: flutter build apk --release
 

@@ -13,7 +13,7 @@ import '../services/pro_export_service.dart';
 import 'time_range_dialog.dart';
 
 /// Shared transport for local effect and transition rendering.
-abstract class _RenderStudioState<T extends StatefulWidget> extends State<T> {
+abstract class RenderStudioState<T extends StatefulWidget> extends State<T> {
   EffectsRenderJob? _job;
   bool busy=false, cancelPending=false;
   double progress=0;
@@ -105,7 +105,7 @@ class EffectsStudioScreen extends StatefulWidget{
   State<EffectsStudioScreen> createState()=>_EffectsStudioScreenState();
 }
 
-class _EffectsStudioScreenState extends _RenderStudioState<EffectsStudioScreen>{
+class _EffectsStudioScreenState extends RenderStudioState<EffectsStudioScreen>{
   final _steps=<VideoEffectStep>[];
   static const _presetsKey='wecut_visual_effect_presets_v1';
   Set<String>? _available;
@@ -286,7 +286,7 @@ class TransitionStudioScreen extends StatefulWidget{
   State<TransitionStudioScreen> createState()=>_TransitionStudioScreenState();
 }
 
-class _TransitionStudioScreenState extends _RenderStudioState<TransitionStudioScreen>{
+class _TransitionStudioScreenState extends RenderStudioState<TransitionStudioScreen>{
   final _clips=<TransitionClip>[];
   final _specs=<TransitionSpec>[];
   Set<String>? _available;

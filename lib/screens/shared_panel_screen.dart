@@ -1,5 +1,6 @@
 import 'time_range_dialog.dart';
 import 'effects_studio_screen.dart';
+import 'layer_studio_screen.dart';
 import 'timeline_editor_screen.dart';
 import 'professional_export_screen.dart';
 import 'dart:async';
@@ -1075,6 +1076,16 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
                   },
                   icon: const Icon(Icons.auto_awesome_outlined),
                   label: const Text('مؤثرات على نتيجة الدمج'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _isProcessing ? null : () async {
+                    final source = _exportedFile!;
+                    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) => LayerStudioScreen(source: source)));
+                    if (!mounted || result == null) return;
+                    await _runSharedOperation(() async => result, 'تركيب الطبقات على الناتج');
+                  },
+                  icon: const Icon(Icons.layers_outlined),
+                  label: const Text('طبقات ونصوص على نتيجة الدمج'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _isProcessing ? null : () => Navigator.push<void>(

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'effects_plan.dart';
+import 'layer_render_plan.dart';
 import 'pro_export_service.dart';
 
 /// Optional capability probe. Null means this native build did not report its
@@ -42,6 +43,11 @@ class EffectsRenderJob {
   Future<File> effects(VideoEffectPlan plan, void Function(double) progress) {
     plan.validate();
     return _render(plan.arguments,plan.durationMs,plan.previewStartMs!=null,progress);
+  }
+
+  Future<File> layers(LayerRenderPlan plan, void Function(double) progress) {
+    plan.validate();
+    return _render(plan.arguments,plan.durationMs,plan.previewStartMs!=null,progress,expectAudio:plan.hasOutputAudio,checkDuration:true);
   }
 
   Future<File> transitions(TransitionPlan plan, {required bool preview, required void Function(double) progress}) {
