@@ -1,0 +1,130 @@
+name: Android runtime and visual QA
+on:
+  push:
+    branches: [design/modern-we-cut-ui]
+    paths:
+      - 'tests/android_runtime_smoke.dart'
+      - 'scripts/run_android_runtime_qa.sh'
+      - '.github/workflows/android-runtime-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    if: github.ref == 'refs/heads/design/modern-we-cut-ui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Generate Android platform files
+        run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
+
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
+
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
+      - name: Install locked dependencies
+        run: |
+          git ls-files --error-unmatch pubspec.lock
+          # flutter create may regenerate the template lock even with --no-pub.
+          git show HEAD:pubspec.lock > pubspec.lock
+          git diff --exit-code -- pubspec.yaml
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+
+      - name: Verify bundled fonts
+        run: python3 scripts/audit_fonts.py --manifest docs/font_provenance.json
+      - name: Build local QA entrypoint for x86-64 emulator
+        run: flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_runtime_smoke.dart
+      - name: Enable KVM on runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test actual Android runtime and capture screenshots
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/run_android_runtime_qa.sh
+      - name: Upload only visual QA evidence (never APK)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: we-cut-visual-qa
+          path: |
+            qa-evidence/home.png
+            qa-evidence/export.png
+            qa-evidence/arabic-frame.png
+            qa-evidence/watermark-frame.png
+            qa-evidence/report.json
+          if-no-files-found: error
+      - name: Remove local QA APK
+        if: always()
+        run: rm -rf build/app/outputs/flutter-apk

@@ -1,12 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/foundation.dart';
 import 'screens/home_screen.dart';
 import 'screens/audio_panel_screen.dart';
 import 'screens/video_panel_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+
+  LicenseRegistry.addLicense(() async* {
+    for (final entry in const {'Cairo':'assets/fonts/OFL-Cairo.txt','Amiri':'assets/fonts/OFL-Amiri.txt'}.entries) {
+      yield LicenseEntryWithLineBreaks([entry.key], await rootBundle.loadString(entry.value));
+    }
+  });
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -19,7 +25,8 @@ void main() {
 }
 
 class WeCutApp extends StatefulWidget {
-  const WeCutApp({super.key});
+  const WeCutApp({super.key,this.home});
+  final Widget? home;
 
   @override
   State<WeCutApp> createState() => _WeCutAppState();
@@ -80,9 +87,7 @@ class _WeCutAppState extends State<WeCutApp> {
           seedColor: primarySeedColor,
           brightness: Brightness.light,
         ),
-        textTheme: GoogleFonts.cairoTextTheme(
-          Theme.of(context).textTheme,
-        ),
+        fontFamily: 'Cairo',
         scaffoldBackgroundColor: const Color(0xFFF5F9FC),
         appBarTheme: const AppBarTheme(
           centerTitle: true,
@@ -125,7 +130,7 @@ class _WeCutAppState extends State<WeCutApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: const HomeScreen(),
+      home: widget.home ?? const HomeScreen(),
     );
   }
 }

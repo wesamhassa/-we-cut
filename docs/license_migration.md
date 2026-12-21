@@ -32,3 +32,16 @@ First candidate run 50858024101 compiled successfully and identified 17 x264
 locations; the strict audit rejected the fat APK because it included other
 ABIs. The isolated build now explicitly produces an ARM64 split; the same
 fail-closed native checks remain mandatory. This does not clear licensing.
+
+Candidate run 50860687333 succeeded after splitting ARM64: 78,710,831 bytes,
+SHA-256 4bc686b6f088c12f94060a2d04230ca5f4e2b85eaeb34e0e703d6f8ce618738c.
+Native OpenH264 configure evidence was found and the blocked flags were
+not observed. This remains an experiment, not legal approval or feature
+parity. Production ARM64 run 50860687615 measured 80,826,247 bytes.
+
+Bundled Cairo and Amiri fonts are now tracked in docs/font_provenance.json,
+including exact upstream blob identifiers and OFL 1.1 texts. The package
+inventory includes their byte-level provenance and checks the copies inside
+each built APK. Runtime font fetching is removed from the app and Arabic text
+rendering; the former package remains in the locked dependency graph until a
+separate dependency migration is verified.

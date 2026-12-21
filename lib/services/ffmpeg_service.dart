@@ -5,7 +5,6 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'media_intake_policy.dart';
@@ -648,7 +647,8 @@ class FFmpegService {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
 
-    final style = GoogleFonts.amiri(
+    final style = TextStyle(
+      fontFamily: 'Amiri',
       color: textColor,
       fontSize: fontSize,
       fontWeight: FontWeight.bold,

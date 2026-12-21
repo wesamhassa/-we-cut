@@ -116,6 +116,10 @@ def inventory(args):
                         "Gradle text and native hashes do not enumerate every statically linked component",
                         "Font files, model rights, source offers, patents and distribution terms require review"],
     }
+    if getattr(args, 'font_manifest', None) is not None:
+        from audit_fonts import inventory as font_inventory
+        paths = [args.apk] if isinstance(args.apk, Path) else args.apk
+        result['font_assets'] = font_inventory(args.font_manifest, paths)
     result["inventory_sha256"] = digest(stable_json(result))
     return result
 
@@ -143,6 +147,7 @@ def main():
     p.add_argument("--preflight", action="store_true")
     p.add_argument("--strict", action="store_true")
     p.add_argument("--apk", type=Path, action="append")
+    p.add_argument("--font-manifest", type=Path)
     for name in ("deps", "config", "lock", "gradle", "model", "output"):
         p.add_argument("--" + name, type=Path)
     args = p.parse_args()

@@ -137,6 +137,20 @@ jobs:
           cat pubspec.lock
           echo '=== WE CUT PUBSPEC LOCK END ==='
 
+      - name: Verify offline font source and licenses
+        run: |
+          python3 tests/font_audit_check.py
+          python3 scripts/audit_fonts.py --manifest docs/font_provenance.json
+
+      - name: Install required desktop FFmpeg smoke-test tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
+
       - name: Analyze Dart code
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
 
@@ -325,6 +339,7 @@ jobs:
           if [ "$FINAL_RELEASE" = "true" ]; then args+=(--strict); fi
           python3 scripts/audit_dependency_inventory.py \
             --review docs/release_compliance.json \
+            --font-manifest docs/font_provenance.json \
             --deps "$RUNNER_TEMP/wecut-dart-deps.json" \
             --config .dart_tool/package_config.json \
             --lock pubspec.lock \
