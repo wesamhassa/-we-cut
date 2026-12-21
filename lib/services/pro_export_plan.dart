@@ -1,0 +1,87 @@
+/// Immutable export options; independent of Flutter and native FFmpeg.
+class ProExportPlan {
+  const ProExportPlan({
+    required this.video, required this.format, required this.durationMs,
+    required this.hasAudio, this.startMs = 0, this.selection = false,
+    this.maxEdge = 0, this.fps = 0, this.crf = 23, this.videoKbps = 0,
+    this.audioKbps = 192, this.sampleRate = 48000, this.channels = 2,
+  });
+
+  final bool video, hasAudio, selection;
+  final String format;
+  final int durationMs, startMs, maxEdge, fps, crf, videoKbps;
+  final int audioKbps, sampleRate, channels;
+
+  static const videoFormats = ['mp4', 'mov', 'mkv'];
+  static const audioFormats = ['mp3', 'm4a', 'wav', 'flac'];
+  static const edges = [0, 854, 1280, 1920, 3840];
+  static const frameRates = [0, 24, 25, 30, 60];
+  static const audioRates = [96, 128, 192, 256, 320];
+
+  bool get losslessAudio => !video && (format == 'wav' || format == 'flac');
+
+  void validate() {
+    if (!(video ? videoFormats : audioFormats).contains(format) ||
+        durationMs <= 0 || startMs < 0 || startMs > 0 && !selection ||
+        !video && !hasAudio || !edges.contains(maxEdge) ||
+        !frameRates.contains(fps) || crf < 18 || crf > 35 ||
+        videoKbps != 0 && (videoKbps < 150 || videoKbps > 30000) ||
+        !audioRates.contains(audioKbps) ||
+        ![44100, 48000].contains(sampleRate) || ![1, 2].contains(channels)) {
+      throw const FormatException('Invalid export settings');
+    }
+  }
+
+  /// Single-pass bitrate budget, with 5% left for muxing overhead.
+  /// Returns null for a size that would require an unsupported bitrate.
+  static int? bitrateForSize(double mb, int durationMs, int audioKbps) {
+    if (!mb.isFinite || mb <= 0 || durationMs <= 0 || audioKbps < 0) return null;
+    final rate = (mb * 8000000 * 0.95 / durationMs - audioKbps);
+    if (!rate.isFinite || rate < 150 || rate > 30000) return null;
+    return rate.floor();
+  }
+
+  /// Decimal MB; null for CRF/FLAC because content determines their sizes.
+  double? get estimatedMb {
+    if (video) {
+      if (videoKbps == 0) return null;
+      return (videoKbps + (hasAudio ? audioKbps : 0)) * durationMs / 8000000 * 1.05;
+    }
+    if (format == 'flac') return null;
+    if (format == 'wav') return (sampleRate * channels * 16 * durationMs / 8000000000) + 0.0001;
+    return audioKbps * durationMs / 8000000 * 1.03;
+  }
+
+  List<String> arguments(String input, String output) {
+    validate();
+    if (input.isEmpty || output.isEmpty || input == output) {
+      throw const FormatException('Input and output must differ');
+    }
+    String sec(int ms) => (ms / 1000).toStringAsFixed(3);
+    final args = <String>['-y', if (selection) ...['-ss', sec(startMs)], '-i', input,
+      if (selection) ...['-t', sec(durationMs)]];
+    if (video) {
+      // Bound the long edge without upscaling; ensure H.264-even dimensions.
+      final scale = maxEdge == 0
+          ? 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
+          : "scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+      final filter = '$scale${fps == 0 ? '' : ',fps=$fps'}';
+      args.addAll(['-map', '0:v:0', '-map', '0:a:0?', '-vf', filter,
+        '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+        if (videoKbps == 0) ...['-crf', '$crf'] else ...['-b:v', '${videoKbps}k'],
+        '-c:a', 'aac', '-b:a', '${audioKbps}k',
+        if (format != 'mkv') ...['-movflags', '+faststart'],
+      ]);
+    } else {
+      final codec = switch (format) {
+        'mp3' => 'libmp3lame', 'm4a' => 'aac', 'wav' => 'pcm_s16le', _ => 'flac',
+      };
+      args.addAll(['-map', '0:a:0', '-vn', '-c:a', codec,
+        '-ar', '$sampleRate', '-ac', '$channels',
+        if (!losslessAudio) ...['-b:a', '${audioKbps}k'],
+        if (format == 'm4a') ...['-movflags', '+faststart'],
+      ]);
+    }
+    return [...args, output];
+  }
+}

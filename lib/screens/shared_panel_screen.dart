@@ -1,4 +1,5 @@
 import 'time_range_dialog.dart';
+import 'professional_export_screen.dart';
 import 'dart:async';
 import 'package:just_audio/just_audio.dart';
 import 'package:video_player/video_player.dart';
@@ -763,6 +764,28 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
     }
   }
 
+  Future<void> _prepareProfessionalMerge() async {
+    if (_isProcessing || _isImporting || _baseVideoFile == null || _audioTrackFile == null) return;
+    setState(() {
+      _isProcessing = true;
+      _statusMessage = 'جاري تجهيز المسارات للتصدير الاحترافي…';
+      _isError = false;
+    });
+    File? prepared;
+    try {
+      prepared = await _mergeCurrent();
+      if (!mounted) return;
+      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+        ProfessionalExportScreen(source: prepared!, video: true)));
+      if (mounted) setState(() => _statusMessage = '');
+    } catch (e) {
+      if (mounted) setState(() { _statusMessage = 'تعذر تجهيز المسارات: $e'; _isError = true; });
+    } finally {
+      if (prepared != null) { try { await prepared.delete(); } catch (_) {} }
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   Future<void> _previewMerge() async {
     if (_isProcessing || _baseVideoFile == null || _audioTrackFile == null) return;
     setState(() => _isProcessing = true);
@@ -1050,6 +1073,11 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                       ),
+                      OutlinedButton.icon(
+                        onPressed: _isProcessing || _isImporting ? null : _prepareProfessionalMerge,
+                        icon: const Icon(Icons.tune_rounded),
+                        label: const Text('تصدير احترافي للدمج'),
+                      ),
                     ],
                   ],
                 ),
@@ -1129,6 +1157,13 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
                 ),
               ],
               if (_exportedFile != null) ...[
+                OutlinedButton.icon(
+                  onPressed: _isProcessing ? null : () => Navigator.push<void>(
+                    context, MaterialPageRoute(builder: (_) =>
+                      ProfessionalExportScreen(source: _exportedFile!, video: true))),
+                  icon: const Icon(Icons.tune_rounded),
+                  label: const Text('تصدير احترافي للنتيجة'),
+                ),
                 OutlinedButton.icon(
                   onPressed: _isProcessing ? null : () async {
                     try {

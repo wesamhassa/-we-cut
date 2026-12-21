@@ -103,6 +103,15 @@ jobs:
       - name: Check merge project persistence
         run: dart run tests/merge_project_check.dart
 
+      - name: Check professional export options and codecs
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/pro_export_plan_check.dart --smoke
+          else
+            echo 'Desktop FFmpeg unavailable; running plan checks only.'
+            dart run tests/pro_export_plan_check.dart
+          fi
+
       - name: Build release APK
         run: flutter build apk --release
 

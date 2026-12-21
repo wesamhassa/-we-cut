@@ -1,4 +1,5 @@
 import 'time_range_dialog.dart';
+import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
 
@@ -658,6 +659,16 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     );
   }
 
+  Future<void> _openProfessionalExport() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+      ProfessionalExportScreen(source: source, video: true,
+        selectionStartMs: _trimRange.start.round(), selectionEndMs: _trimRange.end.round())));
+  }
+
   Widget _buildPlatformExportPanel() {
     if (_importedVideoFile == null) return const SizedBox.shrink();
 
@@ -1064,6 +1075,14 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               _buildVideoPreviewPanel(),
               _buildTrimPanel(),
               _buildSubtitlePanel(),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FilledButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openProfessionalExport,
+                  icon: const Icon(Icons.tune_rounded),
+                  label: const Text('التصدير الاحترافي للفيديو الحالي'),
+                ),
+              ),
               _buildPlatformExportPanel(),
               _buildCompressPanel(),
               _buildConvertAndExtractPanel(),

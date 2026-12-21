@@ -121,6 +121,7 @@ class ExportDestinationService {
     switch (p.extension(path).toLowerCase()) {
       case '.mp4': return 'video/mp4';
       case '.mov': return 'video/quicktime';
+      case '.mkv': return 'video/x-matroska';
       case '.mp3': return 'audio/mpeg';
       case '.wav': return 'audio/wav';
       case '.m4a': return 'audio/mp4';

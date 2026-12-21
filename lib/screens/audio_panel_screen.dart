@@ -1,4 +1,5 @@
 import 'time_range_dialog.dart';
+import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:async';
 import 'dart:io';
@@ -311,6 +312,20 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     setState(() {
       _trimRange = RangeValues(_trimRange.start, newEnd);
     });
+  }
+
+  Future<void> _openProfessionalExport() async {
+    final source = _importedAudioFile;
+    if (source == null || _isProcessing || _isImporting || _isRecording) return;
+    await _player.pause();
+    if (!mounted) return;
+    final monitoring = _liveEffects;
+    if (monitoring) await _toggleLiveEffects(false);
+    if (!mounted) return;
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+      ProfessionalExportScreen(source: source, video: false,
+        selectionStartMs: _trimRange.start.round(), selectionEndMs: _trimRange.end.round())));
+    if (mounted && monitoring) await _toggleLiveEffects(true);
   }
 
   Future<void> _runAudioOperation(
@@ -1431,6 +1446,14 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
               _buildPlayerPanel(),
               _buildTrimPanel(),
               _buildAudioEffectsPanel(),
+              if (_importedAudioFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FilledButton.icon(
+                  onPressed: _isProcessing || _isImporting || _isRecording ? null : _openProfessionalExport,
+                  icon: const Icon(Icons.tune_rounded),
+                  label: const Text('التصدير الاحترافي للملف الصوتي الحالي'),
+                ),
+              ),
               _buildConvertPanel(),
               if (_isProcessing) ...[
                 const SizedBox(height: 12),
