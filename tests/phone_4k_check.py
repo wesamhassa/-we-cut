@@ -1,0 +1,119 @@
+"""No phone required. These checks never invoke ADB, Flutter or Gradle."""
+from copy import deepcopy
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from phone_4k import MAIN, Usb, exercise, prepare_gradle, verify, verify_badging
+
+PACKAGE=MAIN+".qa012345abcdef"
+BADGING=f"package: name='{PACKAGE}' versionCode='3'\napplication-debuggable\nlaunchable-activity: name='{MAIN}.MainActivity'"
+GRADLE='applicationId = "com.wecut.we_cut"\nminSdk = flutter.minSdkVersion'
+
+
+def samples(seconds=300):
+    fixtures=[]
+    rows=[]
+    for height,width,n,kbps in [(1080,1920,4,8000),(2160,3840,seconds,24000)]:
+        sha=("a" if height==1080 else "b")*64
+        fixtures.append(dict(height=height,seconds=n,frames=n*30,sha256=sha))
+        for auto in (False,True):
+            rows.append(dict(height=height,width=width,fps=30,video_kbps=kbps,frames=n*30,
+                samples=n*48000,auto=auto,hardware_attempted=auto,engine="ffmpeg",
+                fast_start=True,ssim=.98,min_frame_ssim=.95,elapsed_ms=n*1000,
+                duration_ms=n*1000,bytes=100000,real_time_factor=1.0,watermark_ink=[5000]*(3 if height==1080 else 5),
+                audio_windows=[dict(tone=.999,gain=1.0) for _ in range(n)],
+                source_sdr_eligible=True,optimized_watermark=True,source_sha256=sha,
+                encoder_threads=1,rss_baseline_kib=100,rss_sampled_peak_kib=200,rss_samples=10,
+                peak_rss_before_kib=100,peak_rss_after_kib=200,source_audio_rms=.088,
+                source_audio_tone_energy=.999,audio_tone_energy=.999,audio_gain_ratio=1.0))
+    return (dict(status="passed",encoder="libopenh264",native_notice_registry=True,native_notice_count=72,
+        arabic_text_aspect=True,arabic_text_overlay=True,clean_output=True,pre_cancellation=True,
+        exports=[dict(watermark_ink=[20]*3) for _ in range(4)],source_unchanged=True,
+        high_resolution=dict(fixture_recipe=3,uhd_seconds=seconds,rows=rows,
+        active_4k_cancellation=True,source_unchanged=True)),dict(recipe=3,fixtures=fixtures))
+
+
+class UsbTest(unittest.TestCase):
+    def test_transport(self):
+        usb=Usb("unused")
+        usb.run=Mock(side_effect=["device","emulator-5554"])
+        with self.assertRaises(ValueError):
+            usb.connect()
+        usb.run=Mock(side_effect=["device","192.0.2.1:5555"])
+        with self.assertRaises(ValueError):
+            usb.connect()
+        usb.run=Mock(side_effect=["device","TEST_USB_1"])
+        usb.connect()
+        self.assertEqual(usb.serial,"TEST_USB_1")
+
+    def test_device(self):
+        usb=Usb("unused")
+        props=["arm64-v8a","Android Phone","Test","35","0","","mtk","phone","data 80000000 40000000 40000000 50% /data"]
+        usb.run=Mock(side_effect=props)
+        self.assertEqual(usb.inspect(600)["abi"],"arm64-v8a")
+        for index,value in [(0,"x86_64"),(3,"21"),(4,"1"),(5,"1"),(6,"ranchu"),(8,"data 80000 40000 40000 50% /data")]:
+            bad=props.copy()
+            bad[index]=value
+            usb.run=Mock(side_effect=bad)
+            with self.assertRaises(ValueError):
+                usb.inspect(300)
+
+    def test_isolation(self):
+        self.assertIn(PACKAGE,prepare_gradle(GRADLE,PACKAGE))
+        verify_badging(BADGING,PACKAGE)
+        for bad in (MAIN,"",MAIN+".qa123",PACKAGE+"0"):
+            with self.assertRaises(ValueError):
+                prepare_gradle(GRADLE,bad)
+            with self.assertRaises(ValueError):
+                verify_badging(BADGING.replace(PACKAGE,bad),PACKAGE)
+        with self.assertRaises(ValueError):
+            verify_badging(BADGING.replace("application-debuggable",""),PACKAGE)
+        with self.assertRaises(ValueError):
+            prepare_gradle(GRADLE*2,PACKAGE)
+
+    def test_no_unrelated_uninstall(self):
+        usb=Mock()
+        usb.run.return_value="package:/data/app/installed/base.apk"
+        with self.assertRaises(ValueError):
+            exercise(usb,"unused",MAIN,None,None,300,True)
+        usb.run.assert_not_called()
+        with self.assertRaises(ValueError):
+            exercise(usb,"unused",PACKAGE,None,None,300,True)
+        self.assertEqual(usb.run.call_count,1)
+        usb.run.reset_mock()
+        usb.run.side_effect=["","Failure"]
+        with self.assertRaises(ValueError):
+            exercise(usb,"unused",PACKAGE,None,None,300,True)
+        self.assertEqual(usb.run.call_count,2)
+
+    def test_cleanup_on_failure(self):
+        usb=Mock()
+        usb.run.side_effect=["","Success","package:/data/app/test/base.apk","Success"]
+        usb.push.side_effect=ValueError("Transfer mismatch")
+        with self.assertRaisesRegex(ValueError,"Transfer"):
+            exercise(usb,"unused",PACKAGE,None,None,300,True)
+        usb.run.assert_called_with("uninstall",PACKAGE,timeout=120)
+
+    def test_report(self):
+        for n in (300,600):
+            r,m=samples(n)
+            verify(r,m,n,True)
+            with self.assertRaises(ValueError):
+                verify(r,m,n,False)
+            for mutate in (
+                lambda row:row["audio_windows"][-1].update(tone=.02),
+                lambda row:row.update(frames=n*30-1),
+                lambda row:row["watermark_ink"].pop(),
+                lambda row:row.update(duration_ms=n*1000-1000),
+                lambda row:row.update(source_sha256="c"*64)):
+                bad=deepcopy(r)
+                mutate(bad["high_resolution"]["rows"][-1])
+                with self.assertRaises(ValueError):
+                    verify(bad,m,n,True)
+
+
+if __name__=="__main__":
+    unittest.main()
