@@ -19,6 +19,7 @@ import 'person_checkpoint_store.dart';
 import 'multitrack_timeline.dart';
 import 'timeline_title_renderer.dart';
 import 'timeline_preview_cache.dart';
+import 'timeline_audio_processing.dart';
 
 /// Optional capability probe. Null means this native build did not report its
 /// filters; actual execution still validates the outcome and reports errors.
@@ -72,7 +73,22 @@ class EffectsRenderJob {
     plan.validate();
     if(_started||_sessionId!=null)throw StateError('Renderer already active');
     final identity=await TimelinePreviewIdentity.capture(plan.project);
-    if(!plan.preview)return _timelineRender(plan,progress,const {});
+    if(!plan.preview){
+      TimelineLoudnessMeasurement? measurement;
+      if(plan.needsLoudnessAnalysis){
+        notice?.call('جاري قياس مستوى الصوت للمشروع كاملًا…');
+        final analysis=await _personStage(plan.loudnessAnalysisArguments(),plan.durationMs,(v)=>progress(.25*v),'تعذر قياس مستوى الصوت.');
+        measurement=TimelineLoudnessMeasurement.fromLog(await analysis.getLogsAsString()??'');
+        await identity.verify();
+        if(_cancelled)throw const ProExportCancelled();
+        notice?.call(measurement.unmeasurable?'المزيج صامت أو دون حد القياس؛ سيُحفظ دون رفع اصطناعي.':
+          'القياس: ${measurement.integrated.toStringAsFixed(1)} LUFS · الهدف ${plan.project.master.target.lufs} LUFS');
+      }
+      final part=plan.needsLoudnessAnalysis ? .25 : 0.0;
+      final result=await _timelineRender(plan,(v)=>progress(part+(1-part)*v),const {},measurement:measurement);
+      try{await identity.verify();return result;}
+      catch(_){try{await result.delete();}catch(_){}rethrow;}
+    }
     // Native resource telemetry is optional on non-Android test hosts.
     PersonDeviceStatus? status;
     try{status=await PersonMaskBridge.deviceStatus();}catch(_){}
@@ -152,7 +168,7 @@ class EffectsRenderJob {
     }finally{try{await cache.close();}catch(_){}}
   }
 
-  Future<File> _timelineRender(TimelineRenderPlan plan,void Function(double) progress,Map<String,String> proxies) async {
+  Future<File> _timelineRender(TimelineRenderPlan plan,void Function(double) progress,Map<String,String> proxies,{TimelineLoudnessMeasurement? measurement}) async {
     Directory? temp;
     try{
       final images=<String,String>{};
@@ -166,7 +182,7 @@ class EffectsRenderJob {
           images[title.id]=file.path;
         }
       }
-      return await _render((output)=>plan.arguments(output,titleImages:images,proxies:proxies),plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
+      return await _render((output)=>plan.arguments(output,titleImages:images,proxies:proxies,measurement:measurement),plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
     }finally{if(temp!=null){try{await temp.delete(recursive:true);}catch(_){}}}
   }
 
@@ -207,7 +223,7 @@ class EffectsRenderJob {
     }
   }
 
-  Future<void> _personStage(List<String> arguments,int stageMs,void Function(double) progress,String failure) async {
+  Future<FFmpegSession> _personStage(List<String> arguments,int stageMs,void Function(double) progress,String failure) async {
     if(_cancelled)throw const ProExportCancelled();
     final completed=Completer<FFmpegSession>();
     final session=await FFmpegKit.executeWithArgumentsAsync(arguments,
@@ -224,6 +240,7 @@ class EffectsRenderJob {
       throw Exception('$failure ${log.length>400?log.substring(log.length-400):log}');
     }
     progress(1);
+    return result;
   }
 
   Future<void> _checkPersonResources(int needed)async{

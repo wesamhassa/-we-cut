@@ -10,6 +10,7 @@ import '../services/effects_plan.dart';
 import '../services/effects_render_service.dart';
 import '../services/person_mask_bridge.dart';
 import '../services/timeline_preview_cache.dart';
+import '../services/timeline_audio_processing.dart';
 import '../services/waveform_service.dart';
 import '../services/media_import_service.dart';
 import '../services/multitrack_timeline.dart';
@@ -437,6 +438,69 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
       ]))),
     ]);
   }));
+  Future<void> _audioProcessing(TimelineClip clip)async{
+    if(locked||!clip.hasAudio||clip.track==TimelineTrack.overlay)return;
+    var settings=clip.audioSettings;
+    final result=await showDialog<TimelineAudioSettings>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
+      Widget control(String label,double value,double min,double max,int divisions,void Function(double) change,{String unit=' dB'})=>
+        Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('$label: ${value.toStringAsFixed(value==value.roundToDouble()?0:1)}$unit'),
+          Slider(value:value,min:min,max:max,divisions:divisions,onChanged:(v)=>refresh(()=>change(v))),
+        ]);
+      String presetLabel(TimelineAudioPreset p)=>switch(p){
+        TimelineAudioPreset.original=>'الأصل دون معالجة',TimelineAudioPreset.cleanSpeech=>'تنقية الكلام',
+        TimelineAudioPreset.voiceover=>'التعليق الصوتي',TimelineAudioPreset.music=>'صوت موسيقي متوازن'};
+      return AlertDialog(title:const Text('معالجة صوت المقطع'),scrollable:true,content:Column(mainAxisSize:MainAxisSize.min,
+        crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          DropdownButton<TimelineAudioPreset>(isExpanded:true,hint:const Text('تطبيق إعداد جاهز'),
+            items:[for(final p in TimelineAudioPreset.values)DropdownMenuItem(value:p,child:Text(presetLabel(p)))],
+            onChanged:(p){if(p!=null)refresh(()=>settings=TimelineAudioSettings.preset(p));}),
+          const Text('تنظيف الصوت',style:TextStyle(fontWeight:FontWeight.bold)),
+          control('تقليل الضوضاء',settings.noiseDb,0,24,24,(v)=>settings=settings.withValues(noiseDb:v)),
+          if(settings.noiseDb>0)control('أرضية الضوضاء',settings.noiseFloor,-65,-25,40,(v)=>settings=settings.withValues(noiseFloor:v)),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('إزالة الترددات المنخفضة'),
+            subtitle:const Text('الحد من الدمدمة والاهتزاز'),value:settings.highPassHz>0,
+            onChanged:(v)=>refresh(()=>settings=settings.withValues(highPassHz:v?80:0))),
+          if(settings.highPassHz>0)control('القطع المنخفض',settings.highPassHz.toDouble(),40,200,16,
+            (v)=>settings=settings.withValues(highPassHz:v.round()),unit:' Hz'),
+          const Divider(),const Text('معادل الترددات EQ',style:TextStyle(fontWeight:FontWeight.bold)),
+          control('منخفض · 120 Hz',settings.lowDb,-12,12,24,(v)=>settings=settings.withValues(lowDb:v)),
+          control('متوسط · 1 kHz',settings.midDb,-12,12,24,(v)=>settings=settings.withValues(midDb:v)),
+          control('مرتفع · 5 kHz',settings.highDb,-12,12,24,(v)=>settings=settings.withValues(highDb:v)),
+          const Divider(),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('ضغط الديناميكية'),value:settings.compressor,
+            onChanged:(v)=>refresh(()=>settings=settings.withValues(compressor:v))),
+          if(settings.compressor)...[
+            control('عتبة الضغط',settings.thresholdDb,-36,-8,28,(v)=>settings=settings.withValues(thresholdDb:v)),
+            control('نسبة الضغط',settings.ratio,1.5,6,9,(v)=>settings=settings.withValues(ratio:v),unit:':1'),
+          ],
+          const Text('الإعدادات غير هدّامة. استخدم معاينة قبل/بعد لمقارنة النتيجة.'),
+        ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,settings),child:const Text('تطبيق'))]);
+    }));
+    if(mounted&&result!=null)_edit(()=>project.replace(clip.withValues(audioSettings:result)));
+  }
+  Future<void> _audioMaster()async{
+    if(locked)return;
+    var master=project.master;
+    final result=await showDialog<TimelineAudioMaster>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+      title:const Text('المزيج الصوتي النهائي'),scrollable:true,
+      content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Text('مستوى المزيج: ${master.gainDb.toStringAsFixed(1)} dB'),
+        Slider(value:master.gainDb,min:-12,max:12,divisions:24,onChanged:(v)=>refresh(()=>master=master.withValues(gainDb:v))),
+        DropdownButtonFormField<TimelineLoudnessTarget>(value:master.target,isExpanded:true,
+          decoration:const InputDecoration(labelText:'هدف الجهارة'),
+          items:[for(final t in TimelineLoudnessTarget.values)DropdownMenuItem(value:t,child:Text(t.label,overflow:TextOverflow.ellipsis))],
+          onChanged:(t){if(t!=null)refresh(()=>master=master.withValues(target:t));}),
+        const SizedBox(height:12),
+        const Text('عند تفعيل الهدف يُحلل المزيج كاملًا قبل التصدير ثم يُطبق توحيد الجهارة ومحدد القمم. مستوى المعاينة القصيرة تقريبي.'),
+      ]),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,master),child:const Text('تطبيق'))])));
+    if(mounted&&result!=null)_edit(()=>project.withMaster(result));
+  }
+  bool get _hasAudioProcessing=>project.master.gainDb!=0||project.master.target!=TimelineLoudnessTarget.off||
+    project.clips.any((c)=>c.audioSettings.active);
   Future<void> _clearPreviewCache()async{
     if(locked)return;
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('حذف النسخ المؤقتة؟'),
@@ -449,7 +513,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
     catch(e){if(mounted)setState(()=>message='تعذر تنظيف ذاكرة المعاينة: $e');}
     finally{if(mounted)setState(()=>_picking=false);}
   }
-  Future<void> _renderTimeline(bool preview)async{
+  Future<void> _renderTimeline(bool preview,{bool audioBypass=false})async{
     if(locked||_canvas==null)return;
     final snapshot=project,cursor=_playhead,canvas=_canvas!;
     var mode=_previewMode;
@@ -465,14 +529,14 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
         }
         plan=TimelineRenderPlan(project:snapshot,originalCanvas:canvas,
           previewStart:preview?cursor.clamp(0,math.max(0,snapshot.duration-timelineMinFrames)).toInt():null,
-          previewMaxEdge:preview?mode.edge:null);
+          previewMaxEdge:preview?mode.edge:null,audioBypass:preview&&audioBypass);
         plan.validate();
       }finally{if(mounted)setState(()=>_picking=false);}
       if(!mounted||locked||plan==null)return;
       final ready=plan;
-      if(preview)setState(()=>_previewInfo='جودة المعاينة: ${mode.label} · ${ready.canvas.width} × ${ready.canvas.height}');
+      if(preview)setState(()=>_previewInfo='${audioBypass?'قبل المعالجة الصوتية':'بعد المعالجة الصوتية'} · ${mode.label} · ${ready.canvas.width} × ${ready.canvas.height}');
       await render(preview,(job,progress)=>job.timeline(ready,progress,useProxies:preview&&mode.useProxies,
-        notice:(value){if(mounted)setState(()=>_previewInfo='${mode.label} — $value');}));
+        notice:(value){if(mounted)setState(()=>_previewInfo=preview?'${audioBypass?'قبل المعالجة':'بعد المعالجة'} · ${mode.label} — $value':value);}));
     }catch(e){if(mounted)setState(()=>message='تعذر تجهيز المشروع: $e');}
   }
   Widget _selectedPanel(TimelineClip clip){
@@ -498,6 +562,9 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
           IconButton(tooltip:'تحريك إلى التالي',onPressed:locked||index>=project.lane(TimelineTrack.video).length-1?null:
             ()=>_edit(()=>project.reorderVideo(clip.id,index+1)),icon:const Icon(Icons.arrow_forward)),
         ],
+        if(clip.hasAudio&&clip.track!=TimelineTrack.overlay)
+          OutlinedButton.icon(onPressed:locked?null:()=>_audioProcessing(clip),icon:const Icon(Icons.tune),
+            label:Text(clip.audioSettings.active?'معالجة الصوت مفعّلة':'معالجة الصوت')),
         if(clip.hasAudio&&clip.track!=TimelineTrack.overlay)
           OutlinedButton.icon(onPressed:locked?null:()=>_edit(()=>project.replace(clip.withValues(gain:clip.gain==0?1:0))),
             icon:Icon(clip.gain==0?Icons.volume_up:Icons.volume_off),label:Text(clip.gain==0?'إلغاء الكتم':'كتم')),
@@ -554,6 +621,8 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
         if(selected!=null)_selectedPanel(selected!),
         if(selectedTitle!=null)_titlePanel(selectedTitle!),
         ...draftStatus(),
+        OutlinedButton.icon(onPressed:locked?null:_audioMaster,icon:const Icon(Icons.graphic_eq),
+          label:Text(project.master.target==TimelineLoudnessTarget.off?'المزيج الصوتي النهائي':project.master.target.label)),
         Row(children:[
           Expanded(child:DropdownButtonFormField<TimelinePreviewMode>(value:_previewMode,isExpanded:true,
             decoration:const InputDecoration(labelText:'جودة المعاينة فقط'),
@@ -563,7 +632,9 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
         ]),
         if(_previewInfo.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text(_previewInfo)),
         OutlinedButton.icon(onPressed:locked?null:()=>_renderTimeline(true),icon:const Icon(Icons.play_circle_outline),
-          label:const Text('معاينة سريعة من المؤشر (حتى 6 ثوانٍ)')),
+          label:Text(_hasAudioProcessing?'معاينة بعد المعالجة (حتى 6 ثوانٍ)':'معاينة سريعة من المؤشر (حتى 6 ثوانٍ)')),
+        if(_hasAudioProcessing)OutlinedButton.icon(onPressed:locked?null:()=>_renderTimeline(true,audioBypass:true),
+          icon:const Icon(Icons.compare_arrows),label:const Text('معاينة قبل معالجة الصوت')),
         FilledButton.icon(onPressed:locked?null:()=>_renderTimeline(false),icon:const Icon(Icons.check),
           label:const Text('إنشاء الفيديو من الخط الزمني')),
       ],

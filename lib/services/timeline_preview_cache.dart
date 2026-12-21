@@ -20,7 +20,7 @@ enum TimelinePreviewMode {
 class TimelinePreviewIdentity {
   TimelinePreviewIdentity._(this.sources);
   final Map<String,RecoveryFileStamp> sources;
-  static const engineRevision='timeline-preview-v1-normalized30';
+  static const engineRevision='timeline-preview-v2-audio-master';
   static Future<TimelinePreviewIdentity> capture(TimelineProject project)async{
     final paths=project.clips.map((c)=>c.file).toSet().toList()..sort();
     final result=<String,RecoveryFileStamp>{};
@@ -41,7 +41,7 @@ class TimelinePreviewIdentity {
   String compositeKey(TimelineRenderPlan plan,{required bool useProxies}){
     if(!plan.preview)throw const FormatException('Only previews can be cached');
     return recoveryKey({'engine':engineRevision,'type':'composite','project':plan.project.toJson(),
-      'width':plan.canvas.width,'height':plan.canvas.height,'start':plan.start,'frames':plan.frames,'proxy':useProxies,
+      'width':plan.canvas.width,'height':plan.canvas.height,'start':plan.start,'frames':plan.frames,'proxy':useProxies,'audioBypass':plan.audioBypass,
       'sources':sources.values.map((s)=>s.toJson()).toList()});
   }
 }

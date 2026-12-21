@@ -183,6 +183,14 @@ jobs:
             dart run tests/timeline_proxy_preview_check.dart
           fi
 
+      - name: Check timeline audio cleaning, EQ, compression and loudness
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/timeline_audio_processing_check.dart --smoke
+          else
+            dart run tests/timeline_audio_processing_check.dart
+          fi
+
       - name: Set up Python for real model inference
         uses: actions/setup-python@v5
         with:
