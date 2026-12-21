@@ -14,6 +14,7 @@ import java.io.IOException
 class MainActivity : FlutterActivity() {
     private var sharedIntent: Intent? = null
     private var shareChannel: MethodChannel? = null
+    private var personSegmentation: PersonSegmentationChannel? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -60,6 +61,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        personSegmentation = PersonSegmentationChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.wecut/share")
         shareChannel?.setMethodCallHandler { call, result ->
             if (call.method == "receive") receiveShared(result) else result.notImplemented()
@@ -78,6 +80,12 @@ class MainActivity : FlutterActivity() {
                     result.error("EXPORT_FAILED", error.localizedMessage ?: "تعذر حفظ الملف.", null)
                 }
             }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        personSegmentation?.close()
+        personSegmentation = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun chooseFolder(result: MethodChannel.Result) {

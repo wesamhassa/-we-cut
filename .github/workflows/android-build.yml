@@ -82,6 +82,9 @@ jobs:
           path.write_text(content.replace(old, "minSdk = 24", 1))
           PY
 
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -139,6 +142,25 @@ jobs:
           else
             dart run tests/smart_edit_check.dart
           fi
+
+      - name: Check person isolation mask compositing
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/person_isolation_check.dart --smoke
+          else
+            dart run tests/person_isolation_check.dart
+          fi
+
+      - name: Set up Python for real model inference
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify real selfie model inference on CPU
+        run: |
+          python -m venv "$RUNNER_TEMP/wecut-model-test"
+          "$RUNNER_TEMP/wecut-model-test/bin/python" -m pip install --quiet "numpy==1.26.4" "ai-edge-litert==1.4.0"
+          "$RUNNER_TEMP/wecut-model-test/bin/python" tests/person_model_check.py
 
       - name: Build release APK
         run: flutter build apk --release

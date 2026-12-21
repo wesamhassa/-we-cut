@@ -13,6 +13,8 @@ import 'layer_render_plan.dart';
 import 'smart_edit_plan.dart';
 import 'motion_tracker.dart';
 import 'pro_export_service.dart';
+import 'person_isolation_plan.dart';
+import 'person_mask_bridge.dart';
 
 /// Optional capability probe. Null means this native build did not report its
 /// filters; actual execution still validates the outcome and reports errors.
@@ -34,6 +36,7 @@ class EffectsCapabilities {
 /// One renderer per operation; only the renderer's own session is cancelled.
 class EffectsRenderJob {
   int? _sessionId;
+  String? _maskJobId;
   bool _cancelled=false, _started=false, _finished=false;
 
   Future<void> cancel() async {
@@ -41,6 +44,8 @@ class EffectsRenderJob {
     _cancelled=true;
     final id=_sessionId;
     if(id!=null) await FFmpegKit.cancel(id);
+    final maskId=_maskJobId;
+    if(maskId!=null) await PersonMaskBridge.cancel(maskId);
   }
 
   Future<File> effects(VideoEffectPlan plan, void Function(double) progress) {
@@ -82,6 +87,48 @@ class EffectsRenderJob {
     }finally{
       _sessionId=null;
       try{if(await raw.exists())await raw.delete();}catch(_){}
+    }
+  }
+
+  Future<File> isolatePerson(PersonIsolationPlan plan,void Function(double) progress) async {
+    if(_started||_sessionId!=null||_maskJobId!=null)throw StateError('Renderer already active');
+    plan.validate();
+    if(_cancelled)throw const ProExportCancelled();
+    final cache=await getTemporaryDirectory();
+    final dir=await cache.createTemp('wecut_person_');
+    final raw=File(p.join(dir.path,'frames.rgb')),mask=File(p.join(dir.path,'mask.gray'));
+    try {
+      if(_cancelled)throw const ProExportCancelled();
+      final completed=Completer<FFmpegSession>();
+      final session=await FFmpegKit.executeWithArgumentsAsync(plan.extractionArguments(raw.path),
+        (session){if(!completed.isCompleted)completed.complete(session);},null,(stats){
+          if(!_cancelled)progress((stats.getTime()/plan.durationMs).clamp(0.0,1.0).toDouble()*.18);
+        });
+      _sessionId=session.getSessionId();
+      if(_cancelled&&!completed.isCompleted){try{await FFmpegKit.cancel(_sessionId!);}catch(_){}}
+      final result=await completed.future;
+      _sessionId=null;
+      if(_cancelled)throw const ProExportCancelled();
+      if(!ReturnCode.isSuccess(await result.getReturnCode())||!await raw.exists()||await raw.length()!=plan.rawBytes){
+        throw Exception('تعذر تجهيز إطارات الفيديو للعزل.');
+      }
+      final id=dir.path.split(Platform.pathSeparator).last;
+      _maskJobId=id;
+      try{
+        final frames=await PersonMaskBridge.segment(id,raw.path,mask.path,plan,(v){
+          if(!_cancelled)progress(.18+v*.52);
+        });
+        if(frames!=plan.frameCount||!await mask.exists()||await mask.length()!=plan.maskBytes)throw Exception('قناع العزل غير مكتمل.');
+      }catch(_){if(_cancelled)throw const ProExportCancelled();rethrow;}
+      finally{_maskJobId=null;}
+      if(_cancelled)throw const ProExportCancelled();
+      await raw.delete();
+      return await _render((output)=>plan.arguments(mask.path,output),plan.durationMs,plan.preview,(v)=>progress(.70+v*.30),
+        expectAudio:plan.hasAudio,checkDuration:true);
+    }finally{
+      _sessionId=null;
+      _maskJobId=null;
+      try{await dir.delete(recursive:true);}catch(_){}
     }
   }
 

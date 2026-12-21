@@ -13,6 +13,7 @@ import '../services/motion_tracker.dart';
 import '../services/pro_export_service.dart';
 import '../services/smart_edit_plan.dart';
 import 'effects_studio_screen.dart';
+import 'person_isolation_screen.dart';
 
 class SmartStudioScreen extends StatefulWidget {
   const SmartStudioScreen({super.key,required this.source});
@@ -67,6 +68,13 @@ class _SmartStudioState extends RenderStudioState<SmartStudioScreen>{
   }
   @override
   void dispose(){final player=_player;if(player!=null)unawaited(player.dispose());super.dispose();}
+
+  Future<void> _openPersonIsolation()async{
+    if(locked||!_ready)return;
+    final result=await Navigator.push<File>(context,MaterialPageRoute(builder:(_)=>PersonIsolationScreen(source:widget.source)));
+    if(!mounted||result==null)return;
+    Navigator.pop(context,result);
+  }
 
   Future<void> _pickBackground()async{
     if(locked)return;
@@ -165,6 +173,7 @@ class _SmartStudioState extends RenderStudioState<SmartStudioScreen>{
         _slider('الإضاءة والتباين',_balance,-1,1,(v)=>_balance=v,filter:'eq'),
         const Divider(),
         _heading('تغيير الخلفية'),
+        FilledButton.tonalIcon(onPressed:locked?null:_openPersonIsolation,icon:const Icon(Icons.person_outline),label:const Text('عزل الأشخاص دون شاشة خضراء')),
         if(!keySupported)const Text('مرشح إزالة لون الخلفية غير متاح على هذا المحرك.'),
         SegmentedButton<String>(segments:const [
           ButtonSegment(value:'off',label:Text('بدون')),
