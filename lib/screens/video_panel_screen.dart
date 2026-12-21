@@ -1,6 +1,7 @@
 import 'time_range_dialog.dart';
 import 'effects_studio_screen.dart';
 import 'layer_studio_screen.dart';
+import 'smart_studio_screen.dart';
 import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
@@ -683,6 +684,17 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     await _runVideoOperation(() async => result, 'تركيب الطبقات');
   }
 
+  Future<void> _openSmartStudio() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      SmartStudioScreen(source: source)));
+    if (!mounted || result == null) return;
+    await _runVideoOperation(() async => result, 'المونتاج الذكي');
+  }
+
   Future<void> _openProfessionalExport() async {
     final source = _importedVideoFile;
     if (source == null || _isProcessing || _isImporting) return;
@@ -1113,6 +1125,14 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
                   onPressed: _isProcessing || _isImporting ? null : _openLayerStudio,
                   icon: const Icon(Icons.layers_outlined),
                   label: const Text('استوديو الطبقات والنصوص'),
+                ),
+              ),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: OutlinedButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openSmartStudio,
+                  icon: const Icon(Icons.auto_fix_high),
+                  label: const Text('المونتاج الذكي'),
                 ),
               ),
               if (_importedVideoFile != null) Padding(

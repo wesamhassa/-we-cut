@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
@@ -9,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'effects_plan.dart';
 import 'layer_render_plan.dart';
+import 'smart_edit_plan.dart';
+import 'motion_tracker.dart';
 import 'pro_export_service.dart';
 
 /// Optional capability probe. Null means this native build did not report its
@@ -48,6 +51,43 @@ class EffectsRenderJob {
   Future<File> layers(LayerRenderPlan plan, void Function(double) progress) {
     plan.validate();
     return _render(plan.arguments,plan.durationMs,plan.previewStartMs!=null,progress,expectAudio:plan.hasOutputAudio,checkDuration:true);
+  }
+
+  Future<MotionTrack> analyzeMotion(File source,TrackRegion region,int durationMs,void Function(double) progress) async {
+    if(_started||_sessionId!=null)throw StateError('Renderer already active');
+    if(_cancelled)throw const ProExportCancelled();
+    region.validate();
+    final dir=await getTemporaryDirectory();
+    final raw=File(p.join(dir.path,'wecut_track_${DateTime.now().microsecondsSinceEpoch}.raw'));
+    final limit=durationMs.clamp(200,30000).toInt();
+    try{
+      if(_cancelled)throw const ProExportCancelled();
+      final completed=Completer<FFmpegSession>();
+      final session=await FFmpegKit.executeWithArgumentsAsync(
+        MotionTracker.extractionArguments(source.path,raw.path,limit),
+        (session){if(!completed.isCompleted)completed.complete(session);},null,(stats){
+          if(!_cancelled)progress((stats.getTime()/limit).clamp(0.0,.9).toDouble());
+        });
+      _sessionId=session.getSessionId();
+      if(_cancelled&&!completed.isCompleted){try{await FFmpegKit.cancel(_sessionId!);}catch(_){}}
+      final result=await completed.future;
+      _sessionId=null;
+      if(_cancelled)throw const ProExportCancelled();
+      if(!ReturnCode.isSuccess(await result.getReturnCode()))throw Exception('تعذر استخراج إطارات التتبع.');
+      final bytes=await raw.readAsBytes();
+      final track=await Isolate.run(()=>MotionTracker.analyze(bytes,region,limit));
+      if(_cancelled)throw const ProExportCancelled();
+      progress(1);
+      return track;
+    }finally{
+      _sessionId=null;
+      try{if(await raw.exists())await raw.delete();}catch(_){}
+    }
+  }
+
+  Future<File> smart(SmartEditPlan plan,void Function(double) progress){
+    plan.validate();
+    return _render(plan.arguments,plan.durationMs,plan.previewStartMs!=null,progress,expectAudio:plan.hasAudio,checkDuration:true);
   }
 
   Future<File> transitions(TransitionPlan plan, {required bool preview, required void Function(double) progress}) {

@@ -132,6 +132,14 @@ jobs:
             dart run tests/layer_check.dart
           fi
 
+      - name: Check smart editing and motion tracking
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/smart_edit_check.dart --smoke
+          else
+            dart run tests/smart_edit_check.dart
+          fi
+
       - name: Build release APK
         run: flutter build apk --release
 
