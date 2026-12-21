@@ -71,3 +71,22 @@ and the release compliance document remains unchanged.
 
 FFmpeg OpenH264 option reference:
 https://www.ffmpeg.org/doxygen/trunk/libopenh264enc_8c_source.html
+
+## Expanded candidate QA and evidence
+
+The new Android-only native harness checks every declared output container
+(MP4, MOV, MKV, AVI, WebM, MP3, M4A, WAV and FLAC), with stream checks and
+actual decoding. It covers layer composition, smart edits, multi-track timeline,
+transitions, proxy, WE CUT mark, lossless mask round trip and mask composite.
+Both stable and experimental workflows use the same two-run 1280x720/30 fps
+motion reference at 5 Mbps, measuring total export time, file bytes, decoded
+frame count and mean SSIM. This is a comparable fixture, not a controlled
+physical ARM hardware or battery benchmark; no claim of faster encoding
+or exact feature parity is made before results.
+
+The exact candidate AAR POM and LICENSES/NOTICE are audited in the runner.
+The publisher states that the 3.0.0 package uses com.antonkarpenko:ffmpeg-kit-full:2.3.0:
+https://pub.dev/packages/ffmpeg_kit_flutter_new_full/versions/3.0.0/changelog
+Missing attribution fails the isolated check. Cisco's patent FAQ
+https://www.openh264.org/faq.html must be applied to the exact redistribution
+mode before adopting OpenH264. The default Full GPL engine remains unchanged.

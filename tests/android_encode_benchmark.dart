@@ -1,0 +1,51 @@
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import '../lib/services/h264_encoder_policy.dart';
+import '../lib/services/pro_export_plan.dart';
+import '../lib/services/pro_export_service.dart';
+
+/// Identical deterministic moving 720p source and two warm-up-aware runs for
+/// both Android test targets. Results are emulator-only, not device speed claims.
+Future<List<Map<String,Object>>> runEncodeBenchmark(
+    Directory directory, Future<void> Function(List<String>) ff) async {
+  final dir=await directory.createTemp('encoder_bench_');
+  final created=<File>[];
+  void check(bool ok,String description){if(!ok)throw StateError(description);}
+  try {
+    final src=File('${dir.path}/reference.mkv');
+    await ff(['-f','lavfi','-i','testsrc2=s=1280x720:r=30:d=4',
+      '-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=4',
+      '-c:v','ffv1','-pix_fmt','yuv420p','-c:a','aac','-threads','2','-shortest',src.path]);
+    final before=sha256.convert(await src.readAsBytes());
+    final media=await ProExportMedia.probe(src);
+    final result=<Map<String,Object>>[];
+    for(var repeat=0;repeat<2;repeat++) {
+      final job=ProExportJob(allowHardware:false);
+      final output=await job.run(src,ProExportPlan(video:true,format:'mp4',
+        durationMs:media.durationMs,hasAudio:true,videoKbps:5000,fps:30,maxEdge:1280),(_){});
+      created.add(output);
+      final info=await ProExportMedia.probe(output);
+      check(info.hasVideo&&info.hasAudio&&(info.durationMs-media.durationMs).abs()<150,'Benchmark streams/duration');
+      final stats=File('${dir.path}/ssim_$repeat.txt');
+      await ff(['-i',src.path,'-i',output.path,'-lavfi',
+        '[0:v]settb=1/30,setpts=N[ref];[1:v]settb=1/30,setpts=N[enc];[ref][enc]ssim=stats_file=${stats.path}:shortest=1','-an','-f','null','-']);
+      final values=RegExp(r'All:([0-9.]+)').allMatches(await stats.readAsString())
+        .map((m)=>double.parse(m.group(1)!)).toList();
+      check(values.length>=119&&values.length<=121,'Benchmark decoded frame count');
+      final similarity=values.reduce((a,b)=>a+b)/values.length;
+      check(similarity>=.85,'Benchmark similarity below initial threshold');
+      final elapsed=job.elapsed.inMilliseconds;
+      check(elapsed>0,'Benchmark duration');
+      result.add({'codec':H264EncoderPolicy.name,'repeat':repeat+1,'width':1280,'height':720,
+        'video_kbps':5000,'frames':values.length,'duration_ms':info.durationMs,'elapsed_ms':elapsed,
+        'real_time_factor':(elapsed/info.durationMs),'ssim':similarity,'bytes':info.bytes});
+      await output.delete();
+      created.remove(output);
+    }
+    check(sha256.convert(await src.readAsBytes())==before,'Benchmark source changed');
+    return result;
+  } finally {
+    for(final file in created){if(await file.exists())await file.delete();}
+    await dir.delete(recursive:true);
+  }
+}

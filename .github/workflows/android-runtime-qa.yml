@@ -4,6 +4,17 @@ on:
     branches: [design/modern-we-cut-ui]
     paths:
       - 'tests/android_runtime_smoke.dart'
+      - 'tests/android_encode_benchmark.dart'
+      - 'lib/services/brand_watermark.dart'
+      - 'lib/services/text_overlay_geometry.dart'
+      - 'lib/services/ffmpeg_service.dart'
+      - 'lib/services/pro_export_service.dart'
+      - 'lib/services/pro_export_plan.dart'
+      - 'lib/main.dart'
+      - 'lib/screens/home_screen.dart'
+      - 'lib/screens/professional_export_screen.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
       - 'scripts/run_android_runtime_qa.sh'
       - '.github/workflows/android-runtime-qa.yml'
   workflow_dispatch:

@@ -72,3 +72,20 @@ temperature, cancellation, unsupported codec and low-storage fallback.
 Test Android 10+ real ARM devices, plus old API path FFmpeg; compare
 three repeats of each engine. Desktop smoke checks and CI compilation alone
 cannot prove actual Android hardware acceleration or speed.
+
+## Watermark preparation and comparable runtime evidence
+
+The deterministic original PNG is now generated off the main Dart isolate and
+cached in memory. Simultaneous exports share the rasterization, not temporary
+files; public PNG calls return defensive copies. This removes repeated CPU
+rasterization and keeps first preparation from blocking the UI isolate. Color,
+geometry, encoded content and default visibility have not been changed.
+A regression test checks concurrent writes, mutation resistance and warm
+cache timing, in addition to existing actual FFmpeg watermark tests.
+
+A shared Android benchmark uses the same 720p 30 FPS/4s motion fixture, 5 Mbps
+explicit video bitrate and two repeats for stable x264 and candidate OpenH264.
+It logs total time, decoded frame count, SSIM and size. Emulator comparison
+is informative but not a physical-device performance guarantee.
+
+Local desktop FFmpeg validation of the aligned 120-frame benchmark on 2026-12-21: mean SSIM 0.998365, 2,525,078 bytes at the tested x264 rate. This host run is not an Android or OpenH264 measured result.

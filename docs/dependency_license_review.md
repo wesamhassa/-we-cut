@@ -47,3 +47,45 @@ distribution strategy, evidence for license/source/assets/security/device QA,
 a matching dependency inventory digest, strict alignment and production
 signing. Review status defaults to pending. All pending items remain release
 blockers, not silently accepted. A changed inventory invalidates approval.
+
+## 2026-12-21 — Native artifact evidence and patent review
+
+The actual production build 50862533016 resolved
+`com.antonkarpenko:ffmpeg-kit-full-gpl:2.2.3` and Dart wrapper
+`ffmpeg_kit_flutter_new:4.7.2`; the publisher documents the isolated
+Full candidate 3.0.0 as resolving `com.antonkarpenko:ffmpeg-kit-full:2.3.0`.
+The latter publisher's changelog explicitly describes AAR LICENSES/NOTICE
+metadata and OpenH264; the new workflow verifies the exact local AAR instead
+of assuming that its documentation applies to the binary actually built.
+Source: https://pub.dev/packages/ffmpeg_kit_flutter_new_full/versions/3.0.0/changelog
+
+New read-only audit captures selected Maven coordinates (after version
+selection), cached POM SHA-256/license declarations/SCM URLs and unresolved
+license metadata, exact FFmpeg AAR hashes, license/notice filenames and
+SHA-256, and bounded notice text. Candidate review rejects missing expected
+AAR, multiple competing AARs, or missing OpenH264/NOTICE evidence. Production
+includes the evidence in its exact inventory digest. POM declarations and
+AAR notices are evidence, not proof of complete license compliance or
+proof that notices are packaged with the APK.
+
+OpenH264 source has the upstream BSD terms:
+https://github.com/cisco/openh264/blob/master/LICENSE
+Cisco's official FAQ distinguishes source-built/distributed implementations
+from the separate Cisco-distributed binary subject to its patent-pool
+conditions: https://www.openh264.org/faq.html
+Do not assume a statically compiled third-party FFmpeg/OpenH264 binary is
+covered by Cisco's patent arrangement. A qualified reviewer must assess the
+actual distribution and jurisdiction; the same review must address use of
+platform encoders and all other codecs. FFmpeg's legal checklist:
+https://ffmpeg.org/legal.html
+
+Cairo and Amiri are now bundled with original OFL notices and SHA-verified
+source provenance. The obsolete google_fonts direct dependency was removed
+from pubspec.yaml and pubspec.lock; all other package versions are retained.
+The prior 120-package graph established that its dependencies are still
+needed by other plugins. Enforced lockfile CI must confirm that graph.
+The existing release_compliance.json is intentionally unchanged and pending.
+Before final approval, match corresponding source and build recipes to each
+native binary, license notices to APK inclusion, review unresolved Maven
+licenses and security advisories, decide distribution model with owner,
+and verify production signing and real device QA.

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -21,7 +22,13 @@ class BrandWatermark {
     return math.sqrt(math.pow(x-ax-t*dx,2)+math.pow(y-ay-t*dy,2));
   }
   static double _coverage(double distance) => (6.0-distance).clamp(0.0,1.0).toDouble();
-  static Uint8List png() {
+  static Uint8List? _cached;
+  static Future<Uint8List>? _inFlight;
+
+  /// A defensive copy prevents callers from altering subsequent exports.
+  static Uint8List png() => Uint8List.fromList(_cached ??= _generate());
+
+  static Uint8List _generate() {
     final scan=BytesBuilder(copy:false);
     const positions=<int>[26,92,179,245,311];
     const letters=<String>['W','E','C','U','T'];
@@ -65,7 +72,21 @@ class BrandWatermark {
     chunk('IEND',[]);
     return result.takeBytes();
   }
-  static Future<void> write(File file)=>file.writeAsBytes(png(),flush:true).then((_) {});
+  /// First rasterization runs off the UI isolate. Concurrent exports share the
+  /// same computation, but each writes its own temporary watermark file.
+  static Future<Uint8List> _bytes() async {
+    final ready=_cached;
+    if(ready!=null)return ready;
+    final pending=_inFlight ??= Isolate.run(_generate);
+    try {
+      return _cached ??= await pending;
+    } finally {
+      if(identical(_inFlight,pending))_inFlight=null;
+    }
+  }
+  static Future<void> write(File file) async {
+    await file.writeAsBytes(await _bytes(),flush:true);
+  }
 
   /// The long edge is already scaled by the caller. Use 18% of the displayed
   /// width, bounded by height for unusually wide video, and 3.5% margins.

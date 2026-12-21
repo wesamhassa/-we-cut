@@ -24,6 +24,23 @@ Future<void> frame(String path,int w,int h,double t)async{
   check(outsideInk==0,'Logo extends outside the expected corner');
 }
 Future<void> main(List<String> args)async{
+  final tmpCache=await Directory.systemTemp.createTemp('wecut_brand_cache_');
+  try {
+    final files=[for(var i=0;i<3;i++)File('${tmpCache.path}/$i.png')];
+    final clock=Stopwatch()..start();
+    await Future.wait(files.map(BrandWatermark.write));
+    final firstElapsed=clock.elapsedMicroseconds;
+    final original=await files.first.readAsBytes();
+    for(final file in files){
+      final bytes=await file.readAsBytes();
+      check(bytes.length==original.length&&List.generate(bytes.length,(i)=>bytes[i]==original[i]).every((v)=>v),'Concurrent watermark bytes');
+    }
+    final copy=BrandWatermark.png();copy[0]=0;
+    check(BrandWatermark.png()[0]==137,'Public copy cannot mutate cached logo');
+    clock.reset();
+    for(var i=0;i<20;i++)check(BrandWatermark.png()[0]==137,'Warm logo');
+    print('Watermark cache: initial concurrent files ${firstElapsed}us; 20 warm copies ${clock.elapsedMicroseconds}us');
+  } finally {await tmpCache.delete(recursive:true);}
   final logo=BrandWatermark.png();
   check(logo.length>100 && logo[0]==137 && logo[1]==80,'PNG signature');
   final header=ByteData.sublistView(logo);

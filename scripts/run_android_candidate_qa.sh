@@ -12,7 +12,14 @@ for ((i=0;i<240;i++)); do
   log="$(adb logcat -d -s flutter:I 2>/dev/null || true)"
   if grep -q WE_CUT_CANDIDATE_FAIL <<<"$log"; then printf '%s\n' "$log"; exit 1; fi
   if grep -q WE_CUT_CANDIDATE_PASS <<<"$log"; then
-    grep WE_CUT_CANDIDATE_REPORT <<<"$log"
+    report="$(grep WE_CUT_CANDIDATE_REPORT <<<"$log" | tail -n 1 | sed 's/^.*WE_CUT_CANDIDATE_REPORT //')"
+    printf '%s\n' "$report"
+    QA_REPORT="$report" python3 - <<'PY'
+import json,os
+r=json.loads(os.environ["QA_REPORT"])
+assert len(r["exports"])==2 and len(r["formats"])==8 and len(r["benchmarks"])==2
+assert all(r[key] for key in ("effect","transition","proxy","layers","smart","timeline","watermark","lossless_mask","person_composite","source_unchanged"))
+PY
     echo "Candidate Android runtime passed; no APK or artifact uploaded."
     exit 0
   fi

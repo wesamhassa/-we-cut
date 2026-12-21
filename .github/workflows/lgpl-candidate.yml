@@ -4,6 +4,14 @@ on:
     branches: [design/modern-we-cut-ui]
     paths:
       - 'scripts/lgpl_candidate.py'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'lib/services/brand_watermark.dart'
+      - 'lib/services/pro_export_plan.dart'
+      - 'lib/services/pro_export_service.dart'
+      - 'scripts/audit_android_licenses.py'
+      - 'tests/android_license_evidence_check.py'
+      - 'tests/android_encode_benchmark.dart'
       - 'lib/services/h264_encoder_policy.dart'
       - 'tests/h264_encoder_policy_check.dart'
       - 'tests/android_candidate_smoke.dart'
@@ -128,6 +136,12 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash scripts/run_android_candidate_qa.sh
+      - name: Audit exact candidate AAR and Maven license metadata
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/android_license_evidence_check.py
+          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain) > "$RUNNER_TEMP/candidate-gradle-deps.txt"
+          python3 scripts/audit_android_licenses.py --graph "$RUNNER_TEMP/candidate-gradle-deps.txt" --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --expected com.antonkarpenko:ffmpeg-kit-full:2.3.0 --require-notices
       - name: Remove isolated build output
         if: always()
         run: rm -rf build/app/outputs/flutter-apk

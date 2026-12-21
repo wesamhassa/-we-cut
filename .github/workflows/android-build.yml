@@ -124,6 +124,7 @@ jobs:
       - name: Verify dependency inventory and release gate
         run: |
           python3 tests/dependency_inventory_check.py
+          python3 tests/android_license_evidence_check.py
           python3 tests/split_package_check.py
           python3 tests/lgpl_candidate_check.py
           flutter pub deps --json > "$RUNNER_TEMP/wecut-dart-deps.json"
@@ -348,6 +349,8 @@ jobs:
             --config .dart_tool/package_config.json \
             --lock pubspec.lock \
             --gradle "$RUNNER_TEMP/wecut-gradle-deps.txt" \
+            --gradle-cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" \
+            --ffmpeg-coordinate com.antonkarpenko:ffmpeg-kit-full-gpl:2.2.3 \
             --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
             --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
             --apk build/app/outputs/flutter-apk/app-x86_64-release.apk \

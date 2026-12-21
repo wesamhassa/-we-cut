@@ -120,6 +120,10 @@ def inventory(args):
         from audit_fonts import inventory as font_inventory
         paths = [args.apk] if isinstance(args.apk, Path) else args.apk
         result['font_assets'] = font_inventory(args.font_manifest, paths)
+    if getattr(args, "gradle_cache", None) is not None:
+        from audit_android_licenses import evidence
+        result["android_license_evidence"] = evidence(args.gradle.read_text(encoding="utf-8"), args.gradle_cache,
+            expected=args.ffmpeg_coordinate)
     result["inventory_sha256"] = digest(stable_json(result))
     return result
 
@@ -148,6 +152,8 @@ def main():
     p.add_argument("--strict", action="store_true")
     p.add_argument("--apk", type=Path, action="append")
     p.add_argument("--font-manifest", type=Path)
+    p.add_argument("--gradle-cache", type=Path)
+    p.add_argument("--ffmpeg-coordinate")
     for name in ("deps", "config", "lock", "gradle", "model", "output"):
         p.add_argument("--" + name, type=Path)
     args = p.parse_args()

@@ -40,6 +40,9 @@ from pathlib import Path
 report=json.loads(Path("qa-evidence/report.json").read_text())
 assert report["status"]=="passed" and len(report["exports"])==4
 assert report["arabic_text_aspect"]
+assert len(report["benchmarks"])==2
+for row in report["benchmarks"]:
+    assert row["frames"]>=119 and row["ssim"]>=.85
 for row in report["exports"]:
     assert len(row["watermark_ink"])==3 and min(row["watermark_ink"])>10
 for p in Path("qa-evidence").glob("*.png"):
