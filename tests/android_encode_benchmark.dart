@@ -146,7 +146,8 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
       await ff(['-filter_threads','1','-f','lavfi','-i',
         'testsrc2=s=${width}x$height:r=30:d=$seconds',
         '-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=$seconds',
-        '-vf','drawbox=x=0:y=${height*3~/4}:w=iw:h=ih-y:color=black:t=fill',
+        '-vf','drawbox=x=0:y=${height*3~/4}:w=iw:h=ih-y:color=black:t=fill,'
+          'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
         ...H264EncoderPolicy.arguments(crf:18,videoKbps:kbps,maxEdge:width,fps:30),
         '-pix_fmt','yuv420p','-color_range','tv','-colorspace','bt709','-color_trc','bt709',
         '-color_primaries','bt709','-c:a','aac','-threads','2','-shortest',src.path]);

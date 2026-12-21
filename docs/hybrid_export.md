@@ -294,11 +294,12 @@ not Android tests and not tests of the application's exact generated PNG:
 
 | Resolution | Original auto-format mean time | Direct YUV420 mean time | SSIM original/direct (motion region) |
 |---|---:|---:|---:|
-| 1080p | 0.730 s | 0.615 s | 0.999003 / 0.999562 |
-| UHD 4K | 2.413 s | 2.021 s | 0.999024 / 0.999605 |
+| 1080p | 0.694 s | 0.613 s | 0.994105 / 0.999476 |
+| UHD 4K | 2.437 s | 2.018 s | 0.993990 / 0.999316 |
 
-Second-by-second checks on the host's untagged comparison fixtures also
-confirmed the logo was in the same corner; Android CI must independently
+The fixture applies frame-level setparams as well as encoder color options:
+ffprobe confirmed all five required color/pixel tags. Three sampled frames
+per route confirmed the logo was in the same corner; Android CI must independently
 measure the true generated logo and confirm all route/quality assertions.
 The validation gate's host fixture checks accept three valid reports and
 reject 16 corrupt/incomplete cases. Current production Android build/size
