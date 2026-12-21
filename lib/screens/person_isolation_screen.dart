@@ -30,6 +30,8 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
   LayerCanvas? _canvas;
   int _start=0,_end=0;
   PersonBackground _background=PersonBackground.blur;
+  PersonQuality _quality=PersonQuality.balanced;
+  PersonDeviceStatus? _device;
   File? _image;
   double _threshold=.5,_feather=.12,_blur=.6;
   bool get locked=>busy||_loading||_picking;
@@ -50,8 +52,11 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
       final size=player.value.size;
       final edge=math.max(size.width,size.height).round().clamp(144,1920).toInt();
       final filters=await EffectsCapabilities.filters();
+      final device=await PersonMaskBridge.deviceStatus();
       if(!mounted)return;
       setState((){
+        _device=device;
+        if(device.preferEconomy)_quality=PersonQuality.economy;
         _available=true;_media=media;_filters=filters;_end=math.min(media.durationMs,PersonIsolationPlan.maxDurationMs);
         _canvas=LayerCanvas.fromAspect(player.value.aspectRatio,maxEdge:edge~/2*2);
       });
@@ -68,7 +73,7 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
     if(range==null||!mounted)return;
     final start=range.start.round(),end=range.end.round();
     if(end-start<200||end-start>PersonIsolationPlan.maxDurationMs){
-      setState(()=>message='اختر مقطعًا من 0.2 إلى 30 ثانية.');return;
+      setState(()=>message='اختر مقطعًا من 0.2 ثانية إلى 10 دقائق.');return;
     }
     setState((){_start=start;_end=end;message='';});
   }
@@ -84,13 +89,24 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
     }catch(e){if(mounted)setState(()=>message='تعذر استيراد الصورة: $e');}
     finally{if(mounted)setState(()=>_picking=false);}
   }
+  PersonIsolationPlan _plan(bool preview)=>PersonIsolationPlan(source:widget.source.path,sourceMs:_media!.durationMs,canvas:_canvas!,
+    hasAudio:_media!.hasAudio,startMs:_start,durationMs:preview?math.min(_end-_start,PersonIsolationPlan.previewMaxMs):_end-_start,
+    preview:preview,background:_background,backgroundImage:_image?.path,threshold:_threshold,feather:_feather,blurStrength:_blur,quality:_quality);
   Future<void> _process(bool preview)async{
     if(!canRender)return;
-    final duration=preview?math.min(_end-_start,PersonIsolationPlan.previewMaxMs):_end-_start;
-    final plan=PersonIsolationPlan(source:widget.source.path,sourceMs:_media!.durationMs,canvas:_canvas!,
-      hasAudio:_media!.hasAudio,startMs:_start,durationMs:duration,preview:preview,background:_background,
-      backgroundImage:_image?.path,threshold:_threshold,feather:_feather,blurStrength:_blur);
+    final plan=_plan(preview);
     await render(preview,(job,report)=>job.isolatePerson(plan,report));
+  }
+  String _qualityLabel(PersonQuality q)=>switch(q){
+    PersonQuality.economy=>'اقتصادي — 10 عينات/ث',
+    PersonQuality.balanced=>'متوازن — 15 عينة/ث',
+    PersonQuality.detail=>'تفاصيل الحركة — 30 عينة/ث'};
+  // The estimate is for raw frames and masks in the largest batch, not total output.
+  String _batchEstimate(){
+    final c=_canvas!;
+    final plan=PersonIsolationPlan(source:widget.source.path,sourceMs:_media!.durationMs,canvas:c,
+      hasAudio:_media!.hasAudio,startMs:_start,durationMs:_end-_start,quality:_quality);
+    return '${(plan.peakBatchBytes/(1024*1024)).toStringAsFixed(1)} MiB';
   }
   String _label(PersonBackground b)=>switch(b){
     PersonBackground.blur=>'تمويه الخلفية الأصلية',PersonBackground.dark=>'خلفية داكنة',
@@ -112,7 +128,13 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
         Text('المقطع المحدد',style:Theme.of(context).textTheme.titleLarge),
         Text('${_time(_start)} – ${_time(_end)}  •  ${_time(_end-_start)}'),
         OutlinedButton.icon(onPressed:locked?null:_range,icon:const Icon(Icons.schedule),label:const Text('تحديد بداية ونهاية المقطع')),
-        const Text('تُعالَج نسخة من المقطع المحدد فقط (حتى 30 ثانية). لا يتغير الفيديو الأصلي.'),
+        const Text('تُعالَج نسخة من المقطع المحدد فقط (حتى 10 دقائق) في دفعات متتابعة. لا يتغير الفيديو الأصلي.'),
+        const Divider(),
+        DropdownButtonFormField<PersonQuality>(initialValue:_quality,decoration:const InputDecoration(labelText:'وضع الأداء'),
+          items:PersonQuality.values.map((q)=>DropdownMenuItem(value:q,child:Text(_qualityLabel(q)))).toList(),
+          onChanged:locked?null:(q){if(q!=null)setState(()=>_quality=q);}),
+        if(_device?.preferEconomy==true)const Text('تم اقتراح الوضع الاقتصادي لأن الجهاز محدود الذاكرة أو يعمل بوضع توفير الطاقة.'),
+        Text('أقصى حجم خام للإطارات والأقنعة في الدفعة: ${_batchEstimate()}، بخلاف الملفات المضغوطة والنتيجة النهائية.'),
         const Divider(),
         DropdownButtonFormField<PersonBackground>(initialValue:_background,decoration:const InputDecoration(labelText:'الخلفية'),
           items:PersonBackground.values.map((b)=>DropdownMenuItem(value:b,child:Text(_label(b)))).toList(),

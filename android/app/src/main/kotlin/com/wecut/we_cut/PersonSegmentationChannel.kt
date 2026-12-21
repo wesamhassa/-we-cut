@@ -1,6 +1,10 @@
 package com.wecut.we_cut
 
 import android.content.Context
+import android.app.ActivityManager
+import android.os.Build
+import android.os.PowerManager
+import android.os.StatFs
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -31,8 +35,7 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
 
     companion object {
         const val MODEL = "wecut_selfie_segmenter.tflite"
-        const val FPS = 15
-        const val MAX_FRAMES = 450
+        const val MAX_FRAMES = 270
     }
 
     init {
@@ -42,6 +45,13 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
                     "available" -> result.success(runCatching {
                         app.assets.openFd(MODEL).use { it.length > 0L }
                     }.getOrDefault(false))
+                    "deviceStatus" -> {
+                        val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+                        val activity = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                        result.success(mapOf("availableBytes" to StatFs(app.cacheDir.absolutePath).availableBytes,
+                            "powerSave" to power.isPowerSaveMode, "lowRam" to activity.isLowRamDevice,
+                            "thermalCritical" to (Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL)))
+                    }
                     "cancel" -> {
                         if (active?.id == call.argument<String>("id")) active?.cancelled?.set(true)
                         result.success(null)
@@ -56,6 +66,8 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
                         val output = privateFile(call.argument<String>("output") ?: error("Missing output"))
                         val width = call.argument<Int>("width") ?: error("Missing width")
                         val height = call.argument<Int>("height") ?: error("Missing height")
+                        val fps = call.argument<Int>("fps") ?: error("Missing sampling rate")
+                        require(fps in listOf(10,15,30))
                         val threshold = call.argument<Double>("threshold") ?: error("Missing threshold")
                         val feather = call.argument<Double>("feather") ?: error("Missing feather")
                         require(id.length in 1..80 && input != output && input.isFile && !output.exists())
@@ -69,7 +81,7 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
                         active = job
                         worker.execute {
                             try {
-                                segment(job, input, output, width, height, frames, threshold.toFloat(), feather.toFloat())
+                                segment(job, input, output, width, height, frames, fps, threshold.toFloat(), feather.toFloat())
                                 main.post {
                                     active = null
                                     if (job.cancelled.get()) {
@@ -102,7 +114,7 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
     }
 
     private fun segment(job: Job, input: File, output: File, width: Int, height: Int,
-                        frames: Int, threshold: Float, feather: Float) {
+                        frames: Int, fps: Int, threshold: Float, feather: Float) {
         val options = ImageSegmenter.ImageSegmenterOptions.builder()
             .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).setDelegate(Delegate.CPU).build())
             .setRunningMode(RunningMode.VIDEO)
@@ -112,11 +124,15 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
         val argb = IntArray(width * height)
         val maskBytes = ByteArray(width * height)
         val previous = FloatArray(width * height)
+        val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
         try {
             DataInputStream(input.inputStream().buffered()).use { source ->
                 output.outputStream().buffered().use { sink ->
                     for (frame in 0 until frames) {
                         check(!job.cancelled.get()) { "Segmentation cancelled" }
+                        if (frame % fps == 0 && Build.VERSION.SDK_INT >= 29) {
+                            check(power.currentThermalStatus < PowerManager.THERMAL_STATUS_CRITICAL) { "Device temperature is critical; let the device cool down" }
+                        }
                         source.readFully(rgb)
                         for (pixel in argb.indices) {
                             val i = pixel * 3
@@ -127,7 +143,7 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
                         try {
                             val image = BitmapImageBuilder(bitmap).build()
                             try {
-                                val result = segmenter.segmentForVideo(image, frame * 1000L / FPS)
+                                val result = segmenter.segmentForVideo(image, frame * 1000L / fps)
                                 val masks = result.confidenceMasks().orElseThrow { IllegalStateException("No confidence mask") }
                                 try {
                                     // The pinned selfie model supplies one foreground confidence mask.

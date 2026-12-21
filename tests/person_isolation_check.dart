@@ -23,12 +23,14 @@ Future<void> main(List<String> args)async{
   const canvas=LayerCanvas(320,180);
   const p=PersonIsolationPlan(source:'video.mp4',sourceMs:60000,canvas:canvas,hasAudio:true,startMs:5000,durationMs:30000);
   p.validate();
-  check(p.maskCanvas.width==256&&p.maskCanvas.height==144&&p.frameCount==450,'Bounded model input');
+  check(p.maskCanvas.width==256&&p.maskCanvas.height==144&&p.frameCount==450,'Model input');
+  check(p.batches.length==4&&p.batches.first.durationMs==8000&&p.peakBatchBytes<p.rawBytes,'Bounded batches');
   check(p.rawBytes==256*144*450*3&&p.maskBytes==p.rawBytes~/3,'Storage bound');
-  check(p.extractionArguments('frame.raw').contains('5.000'),'Selected range');
+  check(p.extractionArguments('frame.raw',batch:p.batches.first).contains('5.000'),'Selected range');
+  rejects(()=>p.extractionArguments('frame.raw'));
   rejects(()=>p.extractionArguments('video.mp4'));
   rejects(()=>p.arguments('mask','mask'));
-  rejects(()=>const PersonIsolationPlan(source:'a',sourceMs:60000,canvas:canvas,hasAudio:false,startMs:0,durationMs:31000).validate());
+  rejects(()=>const PersonIsolationPlan(source:'a',sourceMs:700000,canvas:canvas,hasAudio:false,startMs:0,durationMs:600001).validate());
   rejects(()=>const PersonIsolationPlan(source:'a',sourceMs:10000,canvas:canvas,hasAudio:false,startMs:0,durationMs:7000,preview:true).validate());
   check(const PersonIsolationPlan(source:'a',sourceMs:10000,canvas:LayerCanvas(180,320),hasAudio:false,startMs:0,durationMs:1000).maskCanvas.height==256,'Portrait mask');
   print('Person isolation plan checks passed');

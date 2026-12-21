@@ -151,6 +151,14 @@ jobs:
             dart run tests/person_isolation_check.dart
           fi
 
+      - name: Check long-video batching, lossless masks and audio continuity
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/person_batch_check.dart --smoke
+          else
+            dart run tests/person_batch_check.dart
+          fi
+
       - name: Set up Python for real model inference
         uses: actions/setup-python@v5
         with:

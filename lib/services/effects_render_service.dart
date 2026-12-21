@@ -90,6 +90,33 @@ class EffectsRenderJob {
     }
   }
 
+  Future<void> _personStage(List<String> arguments,int stageMs,void Function(double) progress,String failure) async {
+    if(_cancelled)throw const ProExportCancelled();
+    final completed=Completer<FFmpegSession>();
+    final session=await FFmpegKit.executeWithArgumentsAsync(arguments,
+      (session){if(!completed.isCompleted)completed.complete(session);},null,(stats){
+        if(!_cancelled)progress((stats.getTime()/stageMs).clamp(0.0,.99).toDouble());
+      });
+    _sessionId=session.getSessionId();
+    if(_cancelled&&!completed.isCompleted){try{await FFmpegKit.cancel(_sessionId!);}catch(_){}}
+    final result=await completed.future;
+    _sessionId=null;
+    if(_cancelled)throw const ProExportCancelled();
+    if(!ReturnCode.isSuccess(await result.getReturnCode())){
+      final log=await result.getLogsAsString()??'';
+      throw Exception('$failure ${log.length>400?log.substring(log.length-400):log}');
+    }
+    progress(1);
+  }
+
+  Future<void> _checkPersonResources(int needed)async{
+    if(_cancelled)throw const ProExportCancelled();
+    final status=await PersonMaskBridge.deviceStatus();
+    if(_cancelled)throw const ProExportCancelled();
+    if(status.thermalCritical)throw Exception('حرارة الجهاز مرتفعة جدًا. اترك الجهاز يبرد قبل استئناف المعالجة.');
+    if(status.availableBytes<needed)throw Exception('المساحة الحرة غير كافية للمعالجة. حرّر مساحة أو اختر الوضع الاقتصادي.');
+  }
+
   Future<File> isolatePerson(PersonIsolationPlan plan,void Function(double) progress) async {
     if(_started||_sessionId!=null||_maskJobId!=null)throw StateError('Renderer already active');
     plan.validate();
@@ -97,34 +124,51 @@ class EffectsRenderJob {
     final cache=await getTemporaryDirectory();
     final dir=await cache.createTemp('wecut_person_');
     final raw=File(p.join(dir.path,'frames.rgb')),mask=File(p.join(dir.path,'mask.gray'));
+    final manifest=File(p.join(dir.path,'masks.ffconcat'));
+    const reserve=48*1024*1024;
+    var lastProgress=0.0;
+    void report(double v){
+      if(!_cancelled&&v>=lastProgress){lastProgress=v;progress(v);}
+    }
     try {
-      if(_cancelled)throw const ProExportCancelled();
-      final completed=Completer<FFmpegSession>();
-      final session=await FFmpegKit.executeWithArgumentsAsync(plan.extractionArguments(raw.path),
-        (session){if(!completed.isCompleted)completed.complete(session);},null,(stats){
-          if(!_cancelled)progress((stats.getTime()/plan.durationMs).clamp(0.0,1.0).toDouble()*.18);
-        });
-      _sessionId=session.getSessionId();
-      if(_cancelled&&!completed.isCompleted){try{await FFmpegKit.cancel(_sessionId!);}catch(_){}}
-      final result=await completed.future;
-      _sessionId=null;
-      if(_cancelled)throw const ProExportCancelled();
-      if(!ReturnCode.isSuccess(await result.getReturnCode())||!await raw.exists()||await raw.length()!=plan.rawBytes){
-        throw Exception('تعذر تجهيز إطارات الفيديو للعزل.');
+      for(final batch in plan.batches){
+        // Archives from earlier batches are already included in the free-space reading.
+        await _checkPersonResources(plan.rawBytesFor(batch)+plan.maskBytesFor(batch)*2+reserve);
+        final before=.75*batch.offsetMs/plan.durationMs;
+        final weight=.75*batch.durationMs/plan.durationMs;
+        void stage(double v)=>report(before+weight*v);
+        await _personStage(plan.extractionArguments(raw.path,batch:batch),batch.durationMs,(v)=>stage(v*.15),'تعذر تجهيز إطارات دفعة العزل.');
+        if(!await raw.exists()||await raw.length()!=plan.rawBytesFor(batch)){
+          throw Exception('عدد إطارات الدفعة غير مطابق للمدة.');
+        }
+        final id='${dir.path.split(Platform.pathSeparator).last}_${batch.index}';
+        _maskJobId=id;
+        try{
+          final frames=await PersonMaskBridge.segment(id,raw.path,mask.path,plan,(v){
+            if(!_cancelled)stage(.15+v*.75);
+          });
+          if(frames!=batch.frames(plan.maskFps)||!await mask.exists()||await mask.length()!=plan.maskBytesFor(batch)){
+            throw Exception('قناع الدفعة غير مكتمل.');
+          }
+        }catch(_){if(_cancelled)throw const ProExportCancelled();rethrow;}
+        finally{_maskJobId=null;}
+        if(_cancelled)throw const ProExportCancelled();
+        await raw.delete();
+        final archive=File(p.join(dir.path,batch.fileName));
+        await _personStage(plan.maskCompressionArguments(batch,mask.path,archive.path),batch.durationMs,
+          (v)=>stage(.90+v*.10),'تعذر ضغط قناع الدفعة.');
+        if(!await archive.exists()||await archive.length()==0)throw Exception('ملف قناع فارغ.');
+        final media=await ProExportMedia.probe(archive);
+        final expected=(batch.frames(plan.maskFps)*1000/plan.maskFps).round();
+        if(!media.hasVideo||media.hasAudio||(media.durationMs-expected).abs()>100)throw Exception('مدة قناع الدفعة غير مطابقة.');
+        await mask.delete();
+        stage(1);
       }
-      final id=dir.path.split(Platform.pathSeparator).last;
-      _maskJobId=id;
-      try{
-        final frames=await PersonMaskBridge.segment(id,raw.path,mask.path,plan,(v){
-          if(!_cancelled)progress(.18+v*.52);
-        });
-        if(frames!=plan.frameCount||!await mask.exists()||await mask.length()!=plan.maskBytes)throw Exception('قناع العزل غير مكتمل.');
-      }catch(_){if(_cancelled)throw const ProExportCancelled();rethrow;}
-      finally{_maskJobId=null;}
+      await _checkPersonResources(reserve);
+      await manifest.writeAsString(plan.maskManifest(),flush:true);
       if(_cancelled)throw const ProExportCancelled();
-      await raw.delete();
-      return await _render((output)=>plan.arguments(mask.path,output),plan.durationMs,plan.preview,(v)=>progress(.70+v*.30),
-        expectAudio:plan.hasAudio,checkDuration:true);
+      return await _render((output)=>plan.arguments(manifest.path,output,compressed:true),plan.durationMs,plan.preview,
+        (v)=>report(.75+v*.25),expectAudio:plan.hasAudio,checkDuration:true);
     }finally{
       _sessionId=null;
       _maskJobId=null;
