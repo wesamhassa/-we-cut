@@ -234,11 +234,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="wc4k_") as tmp:
         directory=Path(tmp)
         require(shutil.disk_usage(tmp).free>12_000_000_000,"Need 12 GB free for build and fixtures")
-        print("Building temporary ARM64 QA locally. Keep USB connected.",flush=True)
-        root=directory/"we_cut"
-        apk=build(root,package,args.seconds,not args.stable)
+        print("Preparing and checking local 1080p/4K reference videos before building.",flush=True)
         fixtures=directory/"fixtures"
         manifest=generate(fixtures,args.seconds)
+        print("Reference videos verified. Building temporary ARM64 QA locally. Keep USB connected.",flush=True)
+        root=directory/"we_cut"
+        apk=build(root,package,args.seconds,not args.stable)
         device=usb.inspect(args.seconds)
         print("Testing",package,"on USB. Keep the phone unlocked. Ctrl+C stops the run.",flush=True)
         report=exercise(usb,apk,package,fixtures,manifest,args.seconds,not args.stable)
