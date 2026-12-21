@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:convert';
 import 'layer_render_plan.dart';
 import 'effects_plan.dart';
 
@@ -243,13 +244,37 @@ class TimelineHistory {
   void redo(){if(canRedo){_past.add(current);current=_future.removeLast();}}
 }
 
+/// Preview-only video slice. Audio is deliberately read from the original
+/// file, so proxy encoding cannot change the timeline's audio phase.
+class TimelineProxyRequest {
+  const TimelineProxyRequest(this.file,this.sourceStart,this.frames,this.maxEdge);
+  final String file;
+  final int sourceStart,frames,maxEdge;
+  String get key=>jsonEncode([file,sourceStart,frames,maxEdge]);
+  int get durationMs=>timelineMs(frames);
+  void validate(){
+    if(file.isEmpty||sourceStart<0||frames<=0||frames>10*timelineFps||maxEdge<144||maxEdge>720||maxEdge.isOdd){
+      throw const FormatException('Invalid proxy slice');
+    }
+  }
+  List<String> arguments(String output){
+    validate();
+    if(output.isEmpty||output==file)throw const FormatException('Invalid proxy output');
+    return ['-y','-filter_threads','1','-threads','1','-ss',timelineSeconds(sourceStart),'-t',timelineSeconds(frames+2),'-i',file,
+      '-map','0:v:0','-an','-sn','-dn','-vf',
+      "setpts=PTS-STARTPTS,fps=30:start_time=0,scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(frames)},trim=end_frame=$frames,settb=1/30,setpts=N,fps=30",
+      '-frames:v','$frames','-c:v','libx264','-preset','ultrafast','-crf','27','-g','30','-keyint_min','30','-sc_threshold','0',
+      '-threads','2','-pix_fmt','yuv420p','-movflags','+faststart',output];
+  }
+}
+
 /// All intervals, including preview slices, are in output frames. Every
 /// video segment is normalized to 30 fps and each audio interval to 48 kHz.
 class TimelineRenderPlan {
-  TimelineRenderPlan({required this.project,required this.originalCanvas,this.previewStart});
+  TimelineRenderPlan({required this.project,required this.originalCanvas,this.previewStart,this.previewMaxEdge});
   final TimelineProject project;
   final LayerCanvas originalCanvas;
-  final int? previewStart;
+  final int? previewStart,previewMaxEdge;
   bool get preview=>previewStart!=null;
   int get start=>previewStart??0;
   int get frames=>preview?math.min(6*timelineFps,project.duration-start):project.duration;
@@ -258,19 +283,53 @@ class TimelineRenderPlan {
     final full=switch(project.aspect){
       TimelineAspect.original=>originalCanvas,TimelineAspect.landscape=>const LayerCanvas(1280,720),
       TimelineAspect.portrait=>const LayerCanvas(720,1280),TimelineAspect.square=>const LayerCanvas(960,960)};
-    return preview?full.half():full;
+    if(!preview)return full;
+    final edge=previewMaxEdge;
+    if(edge==null)return full.half();
+    final scale=math.min(1.0,edge/math.max(full.width,full.height));
+    int even(int v)=>math.max(72,(v*scale/2).floor()*2);
+    return LayerCanvas(even(full.width),even(full.height));
   }
   void validate(){
     project.validate();
-    if(start<0||frames<timelineMinFrames||start+frames>project.duration||
+    if((previewMaxEdge!=null&&(!preview||previewMaxEdge!<144||previewMaxEdge!>720||previewMaxEdge!.isOdd))||
+      start<0||frames<timelineMinFrames||start+frames>project.duration||
       canvas.width<72||canvas.height<72||canvas.width>1280||canvas.height>1280||canvas.width.isOdd||canvas.height.isOdd){
       throw const FormatException('نطاق معاينة أو أبعاد غير صالحة.');
     }
   }
   List<TimelineTitle> get visibleTitles=>project.titles.where((t)=>t.startFrame<start+frames&&t.endFrame>start&&t.opacity>0).toList();
-  List<String> arguments(String output,{Map<String,String> titleImages=const {}}){
+  ({int start,int end}) get baseWindow{
+    final main=project.placements(TimelineTrack.video);
+    var a=start,b=start+frames;
+    for(var i=1;i<main.length;i++){
+      final left=main[i].start,right=main[i-1].end;
+      if(a>left&&a<right)a=left;
+      if(b>left&&b<right)b=right;
+    }
+    return (start:a,end:b);
+  }
+  int get proxyEdge=>math.max(144,math.min(720,math.max(canvas.width,canvas.height)));
+  TimelineProxyRequest _request(TimelineClip clip,int offset,int count)=>TimelineProxyRequest(clip.file,clip.inFrame+offset,count,proxyEdge);
+  List<TimelineProxyRequest> get proxyRequests{
+    if(!preview)return const [];
     validate();
-    if(output.isEmpty||project.clips.any((c)=>c.file==output)||titleImages.values.contains(output)||
+    final window=baseWindow,requests=<String,TimelineProxyRequest>{};
+    void add(TimelinePlacement p,int a,int b){
+      final left=math.max(p.start,a),right=math.min(p.end,b);
+      if(right<=left)return;
+      final r=_request(p.clip,left-p.start,right-left);
+      r.validate();requests[r.key]=r;
+    }
+    for(final p in project.placements(TimelineTrack.video)){add(p,window.start,window.end);}
+    for(final p in project.placements(TimelineTrack.overlay)){add(p,start,start+frames);}
+    return requests.values.toList();
+  }
+  List<String> arguments(String output,{Map<String,String> titleImages=const {},Map<String,String> proxies=const {}}){
+    validate();
+    if((!preview&&proxies.isNotEmpty)||proxies.keys.any((key)=>!proxyRequests.any((r)=>r.key==key))||
+      proxies.values.any((path)=>path.isEmpty||project.clips.any((c)=>c.file==path)))throw const FormatException('Preview proxy mapping is not valid');
+    if(output.isEmpty||project.clips.any((c)=>c.file==output)||titleImages.values.contains(output)||proxies.values.contains(output)||
       visibleTitles.any((t)=>titleImages[t.id]?.isNotEmpty!=true))throw const FormatException('مسار إخراج غير آمن.');
     final w=canvas.width,h=canvas.height;
     final args=<String>['-y','-filter_complex_threads','1'];
@@ -282,6 +341,18 @@ class TimelineRenderPlan {
       args.addAll(['-threads','1','-ss',timelineSeconds(c.inFrame+offset),'-t',timelineSeconds(count+2),'-i',c.file]);
       return i;
     }
+    ({int video,int? audio}) addVisual(TimelineClip c,int offset,int count,{required bool originalAudio}){
+      final path=preview?proxies[_request(c,offset,count).key]:null;
+      if(path==null){
+        final i=addInput(c,offset,count);
+        return (video:i,audio:originalAudio?i:null);
+      }
+      final i=input++;
+      // The cached slice starts at frame zero, regardless of source seek.
+      args.addAll(['-threads','1','-i',path]);
+      final ai=originalAudio?addInput(c,offset,count):null;
+      return (video:i,audio:ai);
+    }
     String normalizedAudio(int i,int count,double gain){
       final samples=count*timelineSamplesPerFrame;
       return '[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,'
@@ -289,23 +360,18 @@ class TimelineRenderPlan {
     }
     // A preview beginning/ending inside a transition must render the whole
     // overlapping boundary first, then slice. This preserves fade phase.
-    final main=project.placements(TimelineTrack.video);
-    var windowStart=start,windowEnd=start+frames;
-    for(var i=1;i<main.length;i++){
-      final left=main[i].start,right=main[i-1].end;
-      if(windowStart>left&&windowStart<right)windowStart=left;
-      if(windowEnd>left&&windowEnd<right)windowEnd=right;
-    }
+    final main=project.placements(TimelineTrack.video),window=baseWindow;
+    final windowStart=window.start,windowEnd=window.end;
     String effect(TimelineClip c)=>c.effect!=null&&c.effectStrength>0?',${c.effect!.expression(c.effectStrength)}':'';
     for(final p in main){
       final a=math.max(p.start,windowStart),b=math.min(p.end,windowEnd);
       if(b<=a)continue;
-      final n=b-a,i=addInput(p.clip,a-p.start,n),s=serial++;
-      final v='v$s',au='a$s';
+      final n=b-a,inputs=addVisual(p.clip,a-p.start,b-a,originalAudio:p.clip.hasAudio),s=serial++;
+      final i=inputs.video,v='v$s',au='a$s';
       filters.add('[${i}:v:0]setpts=PTS-STARTPTS,fps=30:start_time=0,'
         'scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,'
         'setsar=1${effect(p.clip)},format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(n)},trim=end_frame=$n,settb=1/30,setpts=N,fps=30[$v]');
-      if(p.clip.hasAudio){filters.add('${normalizedAudio(i,n,p.clip.gain)}[$au]');}
+      if(p.clip.hasAudio){filters.add('${normalizedAudio(inputs.audio!,n,p.clip.gain)}[$au]');}
       else{filters.add('anullsrc=r=48000:cl=stereo,atrim=end_sample=${n*timelineSamplesPerFrame},'
           'aformat=sample_fmts=fltp,asetpts=N/SR/TB[$au]');}
       videoLabels.add(v);audioLabels.add(au);spans.add((start:a,end:b,clip:p.clip));
@@ -350,7 +416,7 @@ class TimelineRenderPlan {
     for(final p in project.placements(TimelineTrack.overlay)){
       final a=math.max(p.start,start),b=math.min(p.end,start+frames);
       if(b<=a)continue;
-      final count=b-a,offset=a-start,i=addInput(p.clip,a-p.start,count);
+      final count=b-a,offset=a-start,i=addVisual(p.clip,a-p.start,b-a,originalAudio:false).video;
       if(p.clip.motion!=null){
         animatedLayer(i:i,offset:offset,elapsed:a-p.start,count:count,length:p.clip.length,motion:p.clip.motion!,opacity:1,
           prefix:'setpts=PTS-STARTPTS,fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=${timelineSeconds(count)}',extra:effect(p.clip));

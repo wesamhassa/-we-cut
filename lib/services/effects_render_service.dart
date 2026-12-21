@@ -18,6 +18,7 @@ import 'person_mask_bridge.dart';
 import 'person_checkpoint_store.dart';
 import 'multitrack_timeline.dart';
 import 'timeline_title_renderer.dart';
+import 'timeline_preview_cache.dart';
 
 /// Optional capability probe. Null means this native build did not report its
 /// filters; actual execution still validates the outcome and reports errors.
@@ -33,6 +34,16 @@ class EffectsCapabilities {
           .allMatches(log).map((m)=>m.group(1)!).toSet();
       return found.isEmpty ? null : found;
     } catch (_) { return null; }
+  }
+}
+
+/// Preview-only storage is private and can be cleared independently of projects.
+class TimelinePreviewStorage {
+  static Future<TimelinePreviewCache> cache()async=>TimelinePreviewCache(
+    Directory(p.join((await getTemporaryDirectory()).path,'wecut_timeline_preview_v1')));
+  static Future<void> clear()async{
+    final session=await (await cache()).open();
+    try{await session.clear();}finally{await session.close();}
   }
 }
 
@@ -56,12 +67,92 @@ class EffectsRenderJob {
     return _render(plan.arguments,plan.durationMs,plan.previewStartMs!=null,progress);
   }
 
-  Future<File> timeline(TimelineRenderPlan plan,void Function(double) progress) async {
+  Future<File> timeline(TimelineRenderPlan plan,void Function(double) progress,
+      {bool useProxies=false,void Function(String)? notice}) async {
     plan.validate();
-    for(final path in plan.project.clips.map((c)=>c.file).toSet()){
-      final file=File(path);
-      if(!await file.exists()||await file.length()==0)throw StateError('ملف من ملفات المشروع مفقود.');
+    if(_started||_sessionId!=null)throw StateError('Renderer already active');
+    final identity=await TimelinePreviewIdentity.capture(plan.project);
+    if(!plan.preview)return _timelineRender(plan,progress,const {});
+    // Native resource telemetry is optional on non-Android test hosts.
+    PersonDeviceStatus? status;
+    try{status=await PersonMaskBridge.deviceStatus();}catch(_){}
+    if(_cancelled)throw const ProExportCancelled();
+    if(status?.thermalCritical==true)throw StateError('حرارة الجهاز مرتفعة جدًا؛ انتظر قبل المعاينة.');
+    if(status!=null&&status.availableBytes<48*1024*1024){
+      notice?.call('المساحة منخفضة: معاينة مباشرة دون ذاكرة مؤقتة.');
+      return _timelineRender(plan,progress,const {});
     }
+    TimelinePreviewCacheSession? cache;
+    try{cache=await (await TimelinePreviewStorage.cache()).open();}catch(_){}
+    if(cache==null){
+      notice?.call('الذاكرة المؤقتة غير متاحة: معاينة مباشرة.');
+      return _timelineRender(plan,progress,const {});
+    }
+    File? result;
+    try{
+      final key=identity.compositeKey(plan,useProxies:useProxies);
+      final hit=await cache.lookup(key);
+      await identity.verify();
+      if(_cancelled)throw const ProExportCancelled();
+      if(hit!=null){
+        // RenderStudioState deletes the playback copy, not the cache entry.
+        final temp=await getTemporaryDirectory();
+        result=await hit.copy(p.join(temp.path,'wecut_preview_play_${DateTime.now().microsecondsSinceEpoch}.mp4'));
+        await identity.verify();
+        if(_cancelled)throw const ProExportCancelled();
+        _started=true;_finished=true;progress(1);
+        notice?.call('أُعيد استخدام المعاينة المحفوظة دون إعادة التصيير.');
+        return result;
+      }
+      final proxies=<String,String>{};
+      final requests=useProxies?plan.proxyRequests:<TimelineProxyRequest>[];
+      var hits=0,created=0,fallbacks=0,last=0.0;
+      void report(double v){if(!_cancelled&&v>=last){last=v;progress(v);}}
+      final prep=requests.isEmpty?0.0:.45;
+      for(var i=0;i<requests.length;i++){
+        if(_cancelled)throw const ProExportCancelled();
+        final r=requests[i],proxyKey=identity.proxyKey(r);
+        File? file=await cache.lookup(proxyKey);
+        if(file!=null){hits++;}
+        else{
+          try{
+            await identity.verify();
+            await _personStage(r.arguments(cache.part(proxyKey).path),r.durationMs,
+              (v)=>report(prep*(i+v)/requests.length),'تعذر إنشاء النسخة الخفيفة.');
+            final media=await ProExportMedia.probe(cache.part(proxyKey));
+            if(!media.hasVideo||media.hasAudio||(media.durationMs-r.durationMs).abs()>70){
+              throw const FormatException('Invalid proxy duration or streams');
+            }
+            await identity.verify();
+            if(_cancelled)throw const ProExportCancelled();
+            file=await cache.publish(proxyKey);created++;
+          }catch(e){
+            try{await cache.abort(proxyKey);}catch(_){}
+            if(_cancelled||e is ProExportCancelled)throw const ProExportCancelled();
+            // Recheck source before falling back, never cache changed media.
+            await identity.verify();fallbacks++;
+          }
+        }
+        if(file!=null)proxies[r.key]=file.path;
+        report(prep*(i+1)/requests.length);
+      }
+      await identity.verify();
+      notice?.call(requests.isEmpty?'معاينة مباشرة من الملفات الأصلية.':
+        'نسخ خفيفة: $hits محفوظة، $created جديدة، $fallbacks من الأصل.');
+      result=await _timelineRender(plan,(v)=>report(prep+(1-prep)*v),proxies);
+      await identity.verify();
+      try{
+        await result.copy(cache.part(key).path);
+        await cache.publish(key);
+      }catch(_){try{await cache.abort(key);}catch(_){}}
+      return result;
+    }catch(_){
+      if(result!=null){try{if(await result.exists())await result.delete();}catch(_){}}
+      rethrow;
+    }finally{try{await cache.close();}catch(_){}}
+  }
+
+  Future<File> _timelineRender(TimelineRenderPlan plan,void Function(double) progress,Map<String,String> proxies) async {
     Directory? temp;
     try{
       final images=<String,String>{};
@@ -75,7 +166,7 @@ class EffectsRenderJob {
           images[title.id]=file.path;
         }
       }
-      return await _render((output)=>plan.arguments(output,titleImages:images),plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
+      return await _render((output)=>plan.arguments(output,titleImages:images,proxies:proxies),plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
     }finally{if(temp!=null){try{await temp.delete(recursive:true);}catch(_){}}}
   }
 

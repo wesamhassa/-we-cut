@@ -7,6 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:video_player/video_player.dart';
 import '../services/layer_render_plan.dart';
 import '../services/effects_plan.dart';
+import '../services/effects_render_service.dart';
+import '../services/person_mask_bridge.dart';
+import '../services/timeline_preview_cache.dart';
 import '../services/waveform_service.dart';
 import '../services/media_import_service.dart';
 import '../services/multitrack_timeline.dart';
@@ -32,6 +35,8 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
   double? _pendingGain;
   String? _gainId;
   bool _waveBusy=false,_showWaves=false;
+  TimelinePreviewMode _previewMode=TimelinePreviewMode.automatic;
+  String _previewInfo='';
   final _waves=<String,List<double>>{};
   bool get locked=>busy||_loading||_picking||_waveBusy;
   TimelineProject get project=>_history!.current;
@@ -92,7 +97,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
   @override
   List<String> get draftAssets=>project.clips.map((c)=>c.file).toSet().toList();
   @override
-  Map<String,dynamic> captureDraft()=>{'project':project.toJson(),'playhead':_playhead,'selected':_selected,'snap':_snap,'zoom':_zoom};
+  Map<String,dynamic> captureDraft()=>{'project':project.toJson(),'playhead':_playhead,'selected':_selected,'snap':_snap,'zoom':_zoom,'previewMode':_previewMode.name};
   @override
   void restoreDraft(Map<String,dynamic> data){
     final restored=TimelineProject.fromJson(data['project'] as Map<String,dynamic>);
@@ -100,6 +105,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
     final snap=data['snap'] as bool,zoom=draftInt(data['zoom'],1,8);
     if(![1,2,4,8].contains(zoom))throw const FormatException('Invalid zoom');
     final id=data['selected'] as String?;
+    _previewMode=TimelinePreviewMode.values.byName((data['previewMode']??'automatic') as String);
     _history=TimelineHistory(restored);_playhead=cursor;_snap=snap;_zoom=zoom;
     _selected=restored.clips.any((c)=>c.id==id)||restored.titles.any((t)=>t.id==id)?id:null;
   }
@@ -114,7 +120,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
       setState((){
         _history!.push(next);
         if(select!=null)_selected=select;
-        _sync();message='';
+        _sync();message='';_previewInfo='';
       });
     }catch(e){if(mounted)setState(()=>message=e.toString());}
   }
@@ -431,16 +437,42 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
       ]))),
     ]);
   }));
+  Future<void> _clearPreviewCache()async{
+    if(locked)return;
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('حذف النسخ المؤقتة؟'),
+      content:const Text('سيتم حذف نسخ المعاينة الخفيفة ونتائج المعاينة فقط؛ المشروع والفيديو والصوت الأصلي والتصديرات محفوظة.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('حذف'))]));
+    if(!mounted||yes!=true)return;
+    setState(()=>_picking=true);
+    try{await TimelinePreviewStorage.clear();if(mounted)setState(()=>_previewInfo='تم تنظيف ذاكرة المعاينة.');}
+    catch(e){if(mounted)setState(()=>message='تعذر تنظيف ذاكرة المعاينة: $e');}
+    finally{if(mounted)setState(()=>_picking=false);}
+  }
   Future<void> _renderTimeline(bool preview)async{
     if(locked||_canvas==null)return;
-    final plan=TimelineRenderPlan(project:project,originalCanvas:_canvas!,
-      previewStart:preview?_playhead.clamp(0,math.max(0,project.duration-timelineMinFrames)).toInt():null);
+    final snapshot=project,cursor=_playhead,canvas=_canvas!;
+    var mode=_previewMode;
+    TimelineRenderPlan? plan;
     try{
-      plan.validate();
-      setState(()=>_picking=true);
-      try{await flushDraft();}finally{if(mounted)setState(()=>_picking=false);}
-      if(!mounted||locked)return;
-      await render(preview,(job,progress)=>job.timeline(plan,progress));
+      setState((){_picking=true;_previewInfo='';});
+      try{
+        await flushDraft();
+        if(preview&&mode==TimelinePreviewMode.automatic){
+          var preferEconomy=false;
+          try{preferEconomy=(await PersonMaskBridge.deviceStatus()).preferEconomy;}catch(_){}
+          mode=mode.resolve(preferEconomy:preferEconomy);
+        }
+        plan=TimelineRenderPlan(project:snapshot,originalCanvas:canvas,
+          previewStart:preview?cursor.clamp(0,math.max(0,snapshot.duration-timelineMinFrames)).toInt():null,
+          previewMaxEdge:preview?mode.edge:null);
+        plan.validate();
+      }finally{if(mounted)setState(()=>_picking=false);}
+      if(!mounted||locked||plan==null)return;
+      final ready=plan;
+      if(preview)setState(()=>_previewInfo='جودة المعاينة: ${mode.label} · ${ready.canvas.width} × ${ready.canvas.height}');
+      await render(preview,(job,progress)=>job.timeline(ready,progress,useProxies:preview&&mode.useProxies,
+        notice:(value){if(mounted)setState(()=>_previewInfo='${mode.label} — $value');}));
     }catch(e){if(mounted)setState(()=>message='تعذر تجهيز المشروع: $e');}
   }
   Widget _selectedPanel(TimelineClip clip){
@@ -522,8 +554,16 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
         if(selected!=null)_selectedPanel(selected!),
         if(selectedTitle!=null)_titlePanel(selectedTitle!),
         ...draftStatus(),
+        Row(children:[
+          Expanded(child:DropdownButtonFormField<TimelinePreviewMode>(value:_previewMode,isExpanded:true,
+            decoration:const InputDecoration(labelText:'جودة المعاينة فقط'),
+            items:[for(final mode in TimelinePreviewMode.values)DropdownMenuItem(value:mode,child:Text(mode.label))],
+            onChanged:locked?null:(mode){if(mode!=null)setState((){_previewMode=mode;_previewInfo='';});})),
+          IconButton(onPressed:locked?null:_clearPreviewCache,tooltip:'تنظيف ذاكرة المعاينة',icon:const Icon(Icons.delete_sweep_outlined)),
+        ]),
+        if(_previewInfo.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text(_previewInfo)),
         OutlinedButton.icon(onPressed:locked?null:()=>_renderTimeline(true),icon:const Icon(Icons.play_circle_outline),
-          label:const Text('معاينة من المؤشر (حتى 6 ثوانٍ)')),
+          label:const Text('معاينة سريعة من المؤشر (حتى 6 ثوانٍ)')),
         FilledButton.icon(onPressed:locked?null:()=>_renderTimeline(false),icon:const Icon(Icons.check),
           label:const Text('إنشاء الفيديو من الخط الزمني')),
       ],

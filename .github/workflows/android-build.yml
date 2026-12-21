@@ -175,6 +175,14 @@ jobs:
             dart run tests/multitrack_timeline_check.dart
           fi
 
+      - name: Check proxy preview, source integrity, cache reuse and audio sync
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/timeline_proxy_preview_check.dart --smoke
+          else
+            dart run tests/timeline_proxy_preview_check.dart
+          fi
+
       - name: Set up Python for real model inference
         uses: actions/setup-python@v5
         with:
