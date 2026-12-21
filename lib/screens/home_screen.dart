@@ -149,6 +149,7 @@ class _MoreScreen extends StatelessWidget {
           const SizedBox(height: 12),
           _ToolTile(icon: Icons.system_update, title: 'التحقق من التحديث', subtitle: 'عرض الإصدار المنشور دون تنزيل تلقائي', onTap: () async { await onCheckUpdates(context); }),
           const SizedBox(height: 12),
+          _ToolTile(icon: Icons.policy_outlined, title: 'تراخيص البرمجيات', subtitle: 'حقوق أصحاب المكتبات مفتوحة المصدر', onTap: () => showLicensePage(context: context, applicationName: 'WE CUT')),
           const Text('أدوات بلا موسيقى، مع التركيز على التلاوات والأصوات الطبيعية والخلفيات غير الحية.'),
         ],
       ),
