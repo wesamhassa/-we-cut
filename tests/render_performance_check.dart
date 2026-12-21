@@ -20,6 +20,15 @@ Future<void> main(List<String> args)async{
   final balanced=RenderPerformancePolicy.fromStatus(healthy),economy=RenderPerformancePolicy.fromStatus(low);
   check(balanced.encoderThreads==2&&balanced.automaticPreviewFrames==180&&balanced.cacheBytes==192*mib,'Balanced policy');
   check(economy.encoderThreads==1&&economy.automaticPreviewFrames==90&&economy.cacheBytes==48*mib&&economy.cacheEntries==16,'Low memory policy');
+  final tight4k=RenderPerformancePolicy.fromStatus(const PersonDeviceStatus(4*1024*mib,false,false,false,
+    availableMemoryBytes:1024*mib,cpuCount:8));
+  check(!tight4k.economy&&tight4k.encoderThreads==2,'Keep general rendering profile');
+  check(tight4k.encoderThreadsFor(sourceEdge:3840)==1,'Bound 4K decode/encode memory');
+  check(tight4k.encoderThreadsFor(sourceEdge:1920)==2,'No penalty for known HD media');
+  check(tight4k.encoderThreadsFor()==1&&balanced.encoderThreadsFor(sourceEdge:3840)==2,
+    'Conservative unknown original size; preserve balanced devices');
+  check(economy.encoderThreadsFor(sourceEdge:3840)==1,'Economy keeps one thread');
+
   check(RenderPerformancePolicy.fromStatus(warm).economy&&RenderPerformancePolicy.fromStatus(null).economy,'Warm or unknown conservative');
   check(RenderPerformancePolicy.fromStatus(full).cacheBytes==0,'No cache on tight storage');
   check(RenderPerformancePolicy.blocked(hot)!=null&&RenderPerformancePolicy.blocked(full)!=null,'Critical heat and low storage stop');

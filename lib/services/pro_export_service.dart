@@ -72,6 +72,7 @@ class ProExportJob {
   final bool allowHardware;
   bool hardwareAttempted = false;
   bool optimizedWatermark = false;
+  int encoderThreadsUsed = 0;
   final Stopwatch _clock = Stopwatch();
   Duration get elapsed => _clock.elapsed;
   int? _sessionId;
@@ -195,7 +196,8 @@ class ProExportJob {
       final rateCalibration=H264EncoderPolicy.candidate&&plan.video&&plan.videoKbps==0&&
           !['avi','webm'].contains(plan.format);
       final checkWatermark=plan.watermark&&(plan.maxEdge==0||plan.maxEdge>=1920);
-      if(rateCalibration||checkWatermark){
+      final checkMemory=plan.video&&!policy.economy&&policy.constrainedHighResolutionMemory;
+      if(rateCalibration||checkWatermark||checkMemory){
         if(rateCalibration){
           calibration=await ProExportMedia.probe(input);
         }else{
@@ -206,10 +208,11 @@ class ProExportJob {
       }
       optimizedWatermark=checkWatermark&&(calibration?.sourceEdge??0)>=1920&&
           (calibration?.directYuv420Watermark??false);
+      encoderThreadsUsed=plan.video?policy.encoderThreadsFor(sourceEdge:calibration?.sourceEdge??0):policy.encoderThreads;
       final base=last;
       final completed = Completer<FFmpegSession>();
       final session = await FFmpegKit.executeWithArgumentsAsync(
-        plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads,watermarkPath:watermarkFile?.path,
+        plan.arguments(input.path, output.path,encoderThreads:encoderThreadsUsed,watermarkPath:watermarkFile?.path,
             sourceEdge:calibration?.sourceEdge??0,sourceFps:calibration?.sourceFps??0,
             directYuv420Watermark:optimizedWatermark),
         (session) { if (!completed.isCompleted) completed.complete(session); },

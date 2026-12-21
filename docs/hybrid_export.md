@@ -307,3 +307,75 @@ and the new 4K results are pending; previous stable build was blocked by
 repeated Maven Central HTTP 429 even after bounded retries. Do not select a
 final package until the new CI gates, real-device verification and owner
 license/distribution decisions are complete.
+
+
+### Full Android UHD gate confirmed; preferred compact candidate (2026-12-21)
+
+The complete [isolated candidate run 50892162898](https://github.com/wesamhassa/-we-cut/actions/runs/50892162898/job/157090966628)
+succeeded, including real native graph/effect/transition tests, watermark,
+license metadata/notices, 1080p/4K visual QA, cancellation and cleanup.
+The [stable runtime matrix 50892162992](https://github.com/wesamhassa/-we-cut/actions/runs/50892162992)
+also verified both packaging modes. Its matching
+[ARM64 package measurement](https://github.com/wesamhassa/-we-cut/actions/runs/50892162922/job/157090966341)
+succeeded. Size is the signed **development ARM64 download** only:
+
+| Engine / packaging | Signed ARM64 bytes | UHD 4K SSIM (mean/minimum, software) | 4K decoded video frames |
+|---|---:|---:|---:|
+| Stable x264, compact | 39,153,959 | 0.983307 / 0.982515 | 60/60 |
+| Isolated OpenH264, compact | 37,722,039 | 0.982170 / 0.981219 | 60/60 |
+
+The compact candidate is the preferred **technical testing target** for the
+smallest currently measured download: 1,431,920 bytes smaller than stable
+compact, 52.6106% smaller than its own 79,600,235-byte uncompressed baseline.
+All 15 native libraries and 126 compared asset/DEX/native payload entries
+were byte-identical between both packaging modes of that same candidate.
+Estimated candidate package plus extracted native bytes was 113,781,055,
+not an installed footprint measurement. Stable remains the reference fallback.
+These comparative SSIM values come from the prior tests' separately encoded
+references and cannot establish exact cross-encoder equivalence. Automatic
+routes fell back to FFmpeg on the emulator; no real hardware speed claim.
+Final package approval still requires physical ARM64 device evidence, extended
+QA and the owner's deferred license/distribution decision; no release flag
+or compliance approval changed, and no APK was published.
+
+The candidate's 4K software and automatic routes took 4725 / 4499 ms for
+2.005 s; stable compact took 6403 / 5886 ms. Both decoded 96,256 audio
+samples, all 60 frames and verified the original watermark at all three time
+samples; active 4K cancellation removed the incomplete export. The 4K x264
+process lifetime high-water mark was about 1.0 GiB **before** the export
+started, largely contaminated by native fixture generation; it is not proof
+of per-export usage.
+
+To improve stability on memory-constrained devices, a source-resolution-aware
+thread budget keeps a single FFmpeg decoder/encoder thread at source long
+edges above 1920 pixels (or unknown input size) when available memory is
+unknown or below 1.5 GiB, and retains the existing two-thread balanced profile
+when feasible. Known HD inputs retain the regular profile. Existing economy
+rules still apply. This changes no output resolution, bitrate, codec, frame
+rate, effects or watermark settings. The optional source probe is reused
+with the SDR/rate calibration paths; if probing fails the thread decision is
+conservative. It is a heuristic, not a guarantee against OOM.
+
+Local host FFmpeg/x264 4K two-second comparison with two repeats per setting:
+two threads mean sampled process peak 1,178,488 KiB, mean time 2.274 s;
+one thread mean peak 997,838 KiB (approximately 15.3% lower), mean time
+3.911 s. Motion-region SSIM 0.999316 versus 0.999312, both retained
+60/60 frames, AAC and all three sampled logo regions. This host test used
+approximate test artwork and is not an Android device RAM or speed result.
+The one-thread tradeoff is deliberately limited to memory-constrained inputs.
+
+The extended QA generates the same explicitly tagged H.264/AAC source with
+the same host recipe before the Android test, verifies its geometry and exact
+frame count, then transfers only synthetic fixtures into the debuggable app's
+private QA directory. Input SHA-256 is verified before transfer, after
+transfer, during validation and after export. Compare cross-engine numbers
+only when the reported source digests match. UHD is extended to six seconds
+(180 frames, 288,000 expected audio samples); 1080p remains four seconds.
+Sample current process VmRSS every 200 ms during export and record actual
+software thread budget, separately from lifetime VmHWM; the samples are
+optional on restricted devices and not a system-wide memory measurement.
+The CI-only fixtures never enter an APK or published artifact. Local Python
+report validation accepted four valid and rejected 22 invalid cases; mock ADB
+transport accepted an exact binary transfer and rejected both host and transfer
+corruption. Two local fixture generations produced identical SHA-256 values.
+Latest extended Android runs must complete before final acceptance.

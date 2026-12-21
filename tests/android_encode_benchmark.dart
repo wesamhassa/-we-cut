@@ -122,6 +122,7 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
   final dir=await directory.createTemp('high_resolution_bench_');
   final created=<File>[];
   final rows=<Map<String,Object>>[];
+  final sourceDirectory=Directory('${directory.parent.path}/qa-input');
   void check(bool condition,String description) {
     if(!condition)throw StateError(description);
   }
@@ -137,20 +138,14 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
   try {
     for(final height in [1080,2160]) {
       final width=height==1080?1920:3840;
-      final seconds=height==1080?4:2;
+      final seconds=height==1080?4:6;
       final kbps=height==1080?8000:24000;
       final frames=seconds*30;
       final bandTop=height*4~/5;
-      final src=File('${dir.path}/source_$height.mp4');
-      print('WE_CUT_QA_HIGH_RES fixture ${height}p');
-      await ff(['-filter_threads','1','-f','lavfi','-i',
-        'testsrc2=s=${width}x$height:r=30:d=$seconds',
-        '-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=$seconds',
-        '-vf','drawbox=x=0:y=${height*3~/4}:w=iw:h=ih-y:color=black:t=fill,'
-          'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
-        ...H264EncoderPolicy.arguments(crf:18,videoKbps:kbps,maxEdge:width,fps:30),
-        '-pix_fmt','yuv420p','-color_range','tv','-colorspace','bt709','-color_trc','bt709',
-        '-color_primaries','bt709','-c:a','aac','-threads','2','-shortest',src.path]);
+      // Identical host-generated source for both engines. No native fixture
+      // encoder allocations contaminate the per-export process RSS samples.
+      final src=File('${sourceDirectory.path}/source_$height.mp4');
+      check(await src.exists(),'Missing prevalidated host fixture');
       final before=await sha256.bind(src.openRead()).first;
       final media=await ProExportMedia.probe(src);
       check(media.sourceWidth==width&&media.sourceHeight==height&&media.sourceFps==30,
@@ -160,12 +155,33 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
         final peakBefore=await peakRssKiB();
         final job=ProExportJob(allowHardware:automatic);
         var last=0.0;
-        final out=await job.run(src,ProExportPlan(video:true,format:'mp4',
+        // Sample current process RSS during export only. This includes Flutter
+        // and native allocations, is not a guaranteed peak, and does not
+        // include the separate emulator process or system hardware buffers.
+        var rssBaseline=0,rssPeak=0,rssSamples=0;
+        void sampleRss(){
+          try{
+            final match=RegExp(r'^VmRSS:\s+(\d+)\s+kB',multiLine:true)
+                .firstMatch(File('/proc/self/status').readAsStringSync());
+            final rss=match==null?0:int.tryParse(match.group(1)!)??0;
+            if(rss>0){
+              if(rssSamples==0)rssBaseline=rss;
+              if(rss>rssPeak)rssPeak=rss;
+              rssSamples++;
+            }
+          }catch(_){}
+        }
+        sampleRss();
+        final sampler=Timer.periodic(const Duration(milliseconds:200),(_)=>sampleRss());
+        late File out;
+        try {
+          out=await job.run(src,ProExportPlan(video:true,format:'mp4',
           durationMs:media.durationMs,hasAudio:true,maxEdge:width,
           videoKbps:kbps,watermark:true),(value){
           check(value.isFinite&&value>=last&&value<=1,'High-resolution progress regressed');
           last=value;
         });
+        }finally{sampler.cancel();sampleRss();}
         created.add(out);
         final peakAfter=await peakRssKiB();
         final info=await ProExportMedia.probe(out);
@@ -227,6 +243,8 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
           'real_time_factor':job.elapsed.inMilliseconds/info.durationMs,'ssim':similarity,
           'min_frame_ssim':minimum,'frames':values.length,'samples':samples,'bytes':info.bytes,
           'fast_start':true,'watermark_ink':ink,'source_sdr_eligible':media.directYuv420Watermark,
+          'source_sha256':before.toString(),'encoder_threads':job.encoderThreadsUsed,
+          'rss_baseline_kib':rssBaseline,'rss_sampled_peak_kib':rssPeak,'rss_samples':rssSamples,
           'optimized_watermark':job.optimizedWatermark,'peak_rss_before_kib':peakBefore??0,
           'peak_rss_after_kib':peakAfter??0});
         await out.delete();created.remove(out);
@@ -255,7 +273,7 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
       }
       check((await sha256.bind(src.openRead()).first)==before,'High-resolution source changed');
     }
-    return {'rows':rows,'active_4k_cancellation':true,'source_unchanged':true};
+    return {'rows':rows,'fixture_recipe':2,'active_4k_cancellation':true,'source_unchanged':true};
   } finally {
     for(final file in created){if(await file.exists())await file.delete();}
     await dir.delete(recursive:true);

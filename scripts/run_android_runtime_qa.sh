@@ -21,6 +21,15 @@ if [[ -n "$code_path" ]]; then
   adb shell run-as com.wecut.we_cut du -sk "$code_path" || true
 fi
 adb shell am force-stop com.wecut.we_cut
+# CI-only host fixtures go directly into the debuggable app's private directory,
+# not into its APK or repository. Check their byte identity after transfer.
+fixtures="${WE_CUT_QA_FIXTURES:-${RUNNER_TEMP:?RUNNER_TEMP required}/wecut-highres-fixtures}"
+qa_input="app_flutter/WE_CUT/qa-input"
+cleanup_fixture() {
+  adb shell run-as com.wecut.we_cut rm -rf "$qa_input" >/dev/null 2>&1 || true
+}
+trap cleanup_fixture EXIT
+bash scripts/push_android_qa_fixtures.sh "$fixtures"
 # Do not accidentally reuse evidence from a separately installed QA entrypoint.
 adb shell run-as com.wecut.we_cut rm -f app_flutter/WE_CUT/qa/report.json app_flutter/WE_CUT/qa/arabic-frame.png app_flutter/WE_CUT/qa/watermark-frame.png
 adb logcat -c
@@ -73,5 +82,5 @@ for p in Path("qa-evidence").glob("*.png"):
 assert len(list(Path("qa-evidence").glob("*.png")))==4
 print(json.dumps(report,indent=2))
 PY
-python3 scripts/validate_high_resolution_report.py qa-evidence/report.json
+python3 scripts/validate_high_resolution_report.py qa-evidence/report.json "$fixtures/manifest.json"
 echo "QA checked the local emulator only; no APK upload."

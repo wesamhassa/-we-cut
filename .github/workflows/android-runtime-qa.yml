@@ -30,6 +30,10 @@ on:
       - 'tests/android_ndk_preflight_check.py'
       - 'scripts/run_android_runtime_qa.sh'
       - 'scripts/validate_high_resolution_report.py'
+      - 'scripts/prepare_high_resolution_fixtures.py'
+      - 'scripts/push_android_qa_fixtures.sh'
+      - 'tests/android_fixture_transport_check.py'
+      - 'lib/services/render_performance_policy.dart'
       - 'tests/high_resolution_report_check.py'
       - 'scripts/configure_compact_packaging.py'
       - 'scripts/package_size_experiment.py'
@@ -56,7 +60,9 @@ jobs:
           flutter-version: '3.50.3'
           cache: true
       - name: Check high-resolution evidence gate
-        run: python3 tests/high_resolution_report_check.py
+        run: |
+          python3 tests/high_resolution_report_check.py
+          python3 tests/android_fixture_transport_check.py
       - name: Generate Android platform files
         run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
 
@@ -147,6 +153,13 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Prepare common high-resolution QA source files (host only)
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python3 scripts/prepare_high_resolution_fixtures.py "$RUNNER_TEMP/wecut-highres-fixtures"
       - name: Prepare emulator SDK (bounded retry)
         run: |
           python3 tests/android_emulator_preflight_check.py

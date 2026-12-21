@@ -24,6 +24,19 @@ class RenderPerformancePolicy {
   factory RenderPerformancePolicy.fromStatus(PersonDeviceStatus? status)=>RenderPerformancePolicy._(status);
   bool get economy=>status?.preferEconomy??true;
   int get encoderThreads=>economy?1:2;
+  /// Preserve 4K and the requested codec/quality, but reduce frame buffering
+  /// on memory-constrained devices. This is a conservative heuristic, not
+  /// a promise that an arbitrarily large input will fit in available RAM.
+  static const highResolutionMemoryBudget=1536*mib;
+  bool get constrainedHighResolutionMemory =>
+      status?.availableMemoryBytes==null || status!.availableMemoryBytes!<highResolutionMemoryBudget;
+  int encoderThreadsFor({int sourceEdge=0}) {
+    if(economy)return 1;
+    // An HD output may still decode a 4K input; unknown input geometry
+    // must remain conservative on a memory-constrained device.
+    final highResolution=sourceEdge<=0||sourceEdge>1920;
+    return highResolution&&constrainedHighResolutionMemory?1:2;
+  }
   int get automaticPreviewFrames=>economy?90:180;
   int get cacheBytes{
     final free=status?.availableBytes;

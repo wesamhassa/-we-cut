@@ -2,6 +2,7 @@
 """Reject incomplete high-resolution Android evidence; never infer device speed."""
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -15,8 +16,14 @@ def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def validate(report):
+def validate(report, manifest=None):
     evidence = report["high_resolution"]
+    require(evidence["fixture_recipe"] == 2, "Old or unknown high-resolution fixture recipe")
+    fixture_hashes = {}
+    if manifest is not None:
+        require(manifest["recipe"] == 2, "Invalid host fixture manifest")
+        expected = {r["height"]:r["sha256"] for r in manifest["fixtures"]}
+        require(set(expected)=={1080,2160}, "Incomplete host fixture manifest")
     require(evidence["active_4k_cancellation"] is True, "4K live cancellation missing")
     require(evidence["source_unchanged"] is True, "Source integrity missing")
     rows = evidence["rows"]
@@ -28,9 +35,14 @@ def validate(report):
                 "Invalid resolution/route")
         require((height, automatic) not in seen, "Duplicate resolution/route")
         seen.add((height, automatic))
-        width, seconds, bitrate = (1920, 4, 8000) if height == 1080 else (3840, 2, 24000)
+        width, seconds, bitrate = (1920, 4, 8000) if height == 1080 else (3840, 6, 24000)
         require(row["width"] == width and row["fps"] == 30 and row["video_kbps"] == bitrate,
                 "Wrong video geometry/FPS/bitrate request")
+        digest = row["source_sha256"]
+        require(type(digest) is str and re.fullmatch(r"[0-9a-f]{64}",digest) is not None, "Missing source fingerprint")
+        require(fixture_hashes.setdefault(height,digest)==digest, "Different inputs per route")
+        if manifest is not None:
+            require(expected[height]==digest, "Android source differs from host fixture")
         require(row["frames"] == seconds * 30, "Frame loss or unexpected frame count")
         require(type(row["samples"]) is int and abs(row["samples"] - seconds * 48000) < 4800,
                 "Incorrect decoded audio duration")
@@ -52,8 +64,13 @@ def validate(report):
         sdr = row["source_sdr_eligible"]
         require(type(sdr) is bool and row["optimized_watermark"] is (sdr and row["engine"] == "ffmpeg"),
                 "Optimized SDR route evidence inconsistent")
-        if report["encoder"] == "libx264":
-            require(sdr, "Tagged x264 fixture did not exercise SDR optimization")
+        require(sdr, "Shared tagged fixture did not exercise SDR optimization")
+        require(type(row["encoder_threads"]) is int and
+                row["encoder_threads"] in ((1,2) if row["engine"]=="ffmpeg" else (0,)), "Unexpected thread policy")
+        baseline, sampled, count = (row[k] for k in ("rss_baseline_kib","rss_sampled_peak_kib","rss_samples"))
+        require(all(type(x) is int and x>=0 for x in (baseline,sampled,count)), "Invalid sampled RSS")
+        require((count==0 and baseline==0 and sampled==0) or
+                (count>=2 and sampled>=baseline>0), "Inconsistent sampled export RSS")
         for k in ("peak_rss_before_kib", "peak_rss_after_kib"):
             require(type(row[k]) is int and row[k] >= 0, "Invalid optional process memory measurement")
         before, after = row["peak_rss_before_kib"], row["peak_rss_after_kib"]
@@ -64,7 +81,8 @@ def validate(report):
 
 if __name__ == "__main__":
     try:
-        validate(json.loads(Path(sys.argv[1]).read_text()))
+        manifest = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv)>2 else None
+        validate(json.loads(Path(sys.argv[1]).read_text()), manifest)
     except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:
         sys.exit(f"High-resolution evidence rejected: {exc}")
     print("1080p/4K route, full-frame quality, watermark, audio and cancellation evidence verified.")
