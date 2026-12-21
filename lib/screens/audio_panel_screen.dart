@@ -1062,12 +1062,40 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     bool silence = false;
     bool noise = false;
     bool fade = false;
+    bool highPass = false;
+    bool compress = false;
+    bool limiter = false;
+    int humHz = 0;
+    int targetLufs = -16;
     final accepted = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
         title: const Text('تنقية التسجيل'),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           SwitchListTile(title: const Text('توحيد مستوى الصوت'), value: normalize, onChanged: (v) => refresh(() => normalize = v)),
+          if (normalize) DropdownButtonFormField<int>(
+            value: targetLufs,
+            decoration: const InputDecoration(labelText: 'مستوى الجهارة المستهدف (LUFS)'),
+            items: const [
+              DropdownMenuItem(value: -16, child: Text('-16 | صوت منطوق')),
+              DropdownMenuItem(value: -14, child: Text('-14 | نشر رقمي')),
+              DropdownMenuItem(value: -23, child: Text('-23 | بث')),
+            ],
+            onChanged: (v) { if (v != null) refresh(() => targetLufs = v); },
+          ),
+          SwitchListTile(title: const Text('إزالة الدمدمة المنخفضة'), subtitle: const Text('مرشح 80 Hz'), value: highPass, onChanged: (v) => refresh(() => highPass = v)),
+          DropdownButtonFormField<int>(
+            value: humHz,
+            decoration: const InputDecoration(labelText: 'طنين الكهرباء'),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text('إيقاف')),
+              DropdownMenuItem(value: 50, child: Text('50 Hz')),
+              DropdownMenuItem(value: 60, child: Text('60 Hz')),
+            ],
+            onChanged: (v) { if (v != null) refresh(() => humHz = v); },
+          ),
+          SwitchListTile(title: const Text('ضغط ديناميكي'), subtitle: const Text('تقليل تفاوت المقاطع المرتفعة والمنخفضة'), value: compress, onChanged: (v) => refresh(() => compress = v)),
+          SwitchListTile(title: const Text('محدد ذروة الصوت'), subtitle: const Text('سقف ذروة العينة -1.5 dBFS'), value: limiter, onChanged: (v) => refresh(() => limiter = v)),
           SwitchListTile(title: const Text('تقليل الضوضاء'), value: noise, onChanged: (v) => refresh(() => noise = v)),
           SwitchListTile(title: const Text('دخول وخروج تدريجي'), value: fade, onChanged: (v) => refresh(() => fade = v)),
           SwitchListTile(title: const Text('اختصار فترات الصمت'), subtitle: const Text('يغير التوقيت؛ لا ينصح به للتلاوات أو النصوص المتزامنة.'), value: silence, onChanged: (v) => refresh(() => silence = v)),
@@ -1075,7 +1103,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: normalize || silence || noise || fade ? () => Navigator.pop(ctx, true) : null, child: const Text('تنفيذ')),
+          FilledButton(onPressed: normalize || silence || noise || fade || highPass || compress || limiter || humHz != 0 ? () => Navigator.pop(ctx, true) : null, child: const Text('تنفيذ')),
         ],
       )),
     );
@@ -1083,6 +1111,11 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     await _runAudioOperation(() => FFmpegService.cleanSpeech(
       input: _importedAudioFile!.path,
       normalize: normalize,
+      targetLufs: targetLufs,
+      highPass: highPass,
+      humHz: humHz,
+      compress: compress,
+      limiter: limiter,
       removeSilence: silence,
       noiseReduction: noise ? 8 : 0,
       fadeSeconds: fade ? 0.25 : 0,
