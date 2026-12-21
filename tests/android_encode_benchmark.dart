@@ -7,7 +7,9 @@ import '../lib/services/pro_export_service.dart';
 /// Identical deterministic moving 720p source and two warm-up-aware runs for
 /// both Android test targets. Results are emulator-only, not device speed claims.
 Future<List<Map<String,Object>>> runEncodeBenchmark(
-    Directory directory, Future<void> Function(List<String>) ff) async {
+    Directory directory, Future<void> Function(List<String>) ff,
+    {void Function(String)? onStage}) async {
+  onStage?.call('benchmark_setup');
   final dir=await directory.createTemp('encoder_bench_');
   final created=<File>[];
   void check(bool ok,String description){if(!ok)throw StateError(description);}
@@ -17,13 +19,16 @@ Future<List<Map<String,Object>>> runEncodeBenchmark(
       '-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=4',
       '-c:v','ffv1','-pix_fmt','yuv420p','-c:a','aac','-threads','2','-shortest',src.path]);
     final before=sha256.convert(await src.readAsBytes());
+    onStage?.call('benchmark_probe_reference');
     final media=await ProExportMedia.probe(src);
     final result=<Map<String,Object>>[];
     for(var repeat=0;repeat<2;repeat++) {
       final job=ProExportJob(allowHardware:false);
+      onStage?.call('benchmark_export_${repeat+1}');
       final output=await job.run(src,ProExportPlan(video:true,format:'mp4',
         durationMs:media.durationMs,hasAudio:true,videoKbps:5000,fps:30,maxEdge:1280),(_){});
       created.add(output);
+      onStage?.call('benchmark_probe_${repeat+1}');
       final info=await ProExportMedia.probe(output);
       check(info.hasVideo&&info.hasAudio&&(info.durationMs-media.durationMs).abs()<150,'Benchmark streams/duration');
       final stats=File('${dir.path}/ssim_$repeat.txt');
@@ -42,6 +47,7 @@ Future<List<Map<String,Object>>> runEncodeBenchmark(
       await output.delete();
       created.remove(output);
     }
+    onStage?.call('benchmark_validate_source');
     check(sha256.convert(await src.readAsBytes())==before,'Benchmark source changed');
     return result;
   } finally {

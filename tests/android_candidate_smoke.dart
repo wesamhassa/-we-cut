@@ -18,6 +18,7 @@ import '../lib/services/pro_export_service.dart';
 import '../lib/services/smart_edit_plan.dart';
 
 void main() {
+  stage('flutter_initialization');
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const MaterialApp(home:Scaffold(body:Center(child:Text('WE CUT candidate QA')))));
   unawaited(checkCandidate());
@@ -25,8 +26,38 @@ void main() {
 void require(bool value,String description) {
   if(!value)throw StateError(description);
 }
+final _stageClock=Stopwatch()..start();
+int _stageNumber=0;
+String? _previousStage;
+void stage(String label) {
+  final prior=_previousStage;
+  if(prior!=null) {
+    print('WE_CUT_CANDIDATE_STAGE_DONE $_stageNumber $prior ${_stageClock.elapsedMilliseconds}ms');
+  }
+  _previousStage=label;
+  _stageClock.reset();
+  print('WE_CUT_CANDIDATE_STAGE ${++_stageNumber} $label');
+}
+String fileName(String path) => path.split('/').last;
+Future<ProExportMedia> qaProbe(File file) {
+  stage('probe_${fileName(file.path)}');
+  return ProExportMedia.probe(file);
+}
+Future<File> qaExport(ProExportJob job,File src,ProExportPlan plan,void Function(double) progress) {
+  stage('export_${plan.format}_${plan.videoKbps}kbps_mark_${plan.watermark}');
+  return job.run(src,plan,progress);
+}
 Future<void> ff(List<String> args) async {
-  final session=await FFmpegKit.executeWithArguments(['-v','error','-y',...args]);
+  final command=List<String>.of(args);
+  // Null muxer writes no bytes; avoid the Android process stdout entirely.
+  if(command.isNotEmpty&&command.last=='-'&&command.contains('null')) {
+    command[command.length-1]='/dev/null';
+  }
+  final output=fileName(command.last);
+  final inputAt=command.indexOf('-i');
+  final input=inputAt>=0&&inputAt+1<command.length?fileName(command[inputAt+1]):'none';
+  stage('native_${output}_from_$input');
+  final session=await FFmpegKit.executeWithArguments(['-nostdin','-v','error','-y',...command]);
   if(!ReturnCode.isSuccess(await session.getReturnCode())) {
     throw StateError('Native FFmpeg failed: ${await session.getLogsAsString()}');
   }
@@ -35,6 +66,7 @@ Future<void> ff(List<String> args) async {
 Future<void> checkCandidate() async {
   Directory? cleanup;
   try {
+    stage('candidate_setup');
     require(H264EncoderPolicy.candidate,'Candidate build flag missing');
     final root=await getApplicationDocumentsDirectory();
     final dir=await Directory(root.path).createTemp('candidate_');
@@ -45,14 +77,14 @@ Future<void> checkCandidate() async {
       '-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=2',
       '-c:v','ffv1','-pix_fmt','yuv420p','-c:a','aac','-threads','2','-shortest',src.path]);
     final hash=sha256.convert(await src.readAsBytes()).toString();
-    final media=await ProExportMedia.probe(src);
+    final media=await qaProbe(src);
     require(media.hasVideo&&media.hasAudio,'Reference streams');
     final rows=<Map<String,Object>>[];
     for(final kbps in [1000,2500]) {
       final job=ProExportJob(allowHardware:false);
-      final output=await job.run(src,ProExportPlan(video:true,format:'mp4',durationMs:media.durationMs,
+      final output=await qaExport(job,src,ProExportPlan(video:true,format:'mp4',durationMs:media.durationMs,
         hasAudio:true,maxEdge:0,fps:30,videoKbps:kbps),(_){});
-      final result=await ProExportMedia.probe(output);
+      final result=await qaProbe(output);
       require(result.hasVideo&&result.hasAudio&&
         (result.durationMs-media.durationMs).abs()<120,'Candidate export streams/duration');
       final stats=File('${dir.path}/ssim_$kbps.txt');
@@ -77,10 +109,10 @@ Future<void> checkCandidate() async {
     for(final format in ['mov','mkv','avi','webm','mp3','m4a','wav','flac']) {
       final video=['mov','mkv','avi','webm'].contains(format);
       final job=ProExportJob(allowHardware:false);
-      final output=await job.run(src,ProExportPlan(video:video,format:format,
+      final output=await qaExport(job,src,ProExportPlan(video:video,format:format,
         durationMs:media.durationMs,hasAudio:true,maxEdge:video?854:0),(_){});
       try {
-        final info=await ProExportMedia.probe(output);
+        final info=await qaProbe(output);
         require(info.hasVideo==video&&info.hasAudio,'Unexpected stream layout in $format');
         require((info.durationMs-media.durationMs).abs()<250,'Unexpected duration in $format');
         // Decode all audio and video to a sink, not just container headers.
@@ -88,7 +120,7 @@ Future<void> checkCandidate() async {
         formats.add({'format':format,'bytes':info.bytes,'elapsed_ms':job.elapsed.inMilliseconds});
       } finally {if(await output.exists())await output.delete();}
     }
-    final benchmarks=await runEncodeBenchmark(dir,ff);
+    final benchmarks=await runEncodeBenchmark(dir,ff,onStage:stage);
 
     // Exercise the migrated effect graph, transition graph and proxy output.
     final effect=File('${dir.path}/effect.mp4');
@@ -102,10 +134,10 @@ Future<void> checkCandidate() async {
     final proxy=File('${dir.path}/proxy.mp4');
     await ff(TimelineProxyRequest(src.path,0,30,640).arguments(proxy.path));
     for(final item in [effect,transition,proxy]) {
-      require((await ProExportMedia.probe(item)).hasVideo,'Missing candidate graph output');
+      require((await qaProbe(item)).hasVideo,'Missing candidate graph output');
     }
-    require((await ProExportMedia.probe(transition)).hasAudio,'Transition audio missing');
-    require(!(await ProExportMedia.probe(proxy)).hasAudio,'Proxy unexpectedly has audio');
+    require((await qaProbe(transition)).hasAudio,'Transition audio missing');
+    require(!(await qaProbe(proxy)).hasAudio,'Proxy unexpectedly has audio');
 
     final layer=File('${dir.path}/layer.mp4');
     await ff(LayerRenderPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),
@@ -123,7 +155,7 @@ Future<void> checkCandidate() async {
     ]);
     await ff(TimelineRenderPlan(project:project,originalCanvas:const LayerCanvas(640,360)).arguments(timeline.path));
     for(final output in [layer,smart,timeline]){
-      final info=await ProExportMedia.probe(output);
+      final info=await qaProbe(output);
       require(info.hasVideo&&info.hasAudio,'Candidate layer/smart/timeline missing tracks');
       await ff(['-i',output.path,'-f','null','-']);
     }
@@ -131,7 +163,7 @@ Future<void> checkCandidate() async {
     // Verify the actual branded export through OpenH264, not just PNG generation.
     final black=File('${dir.path}/black.mkv');
     await ff(['-f','lavfi','-i','color=black:s=640x360:r=30:d=1','-c:v','ffv1','-pix_fmt','yuv420p',black.path]);
-    final branded=await ProExportJob(allowHardware:false).run(black,ProExportPlan(video:true,format:'mp4',
+    final branded=await qaExport(ProExportJob(allowHardware:false),black,ProExportPlan(video:true,format:'mp4',
       durationMs:1000,hasAudio:false,videoKbps:1000,watermark:true),(_){});
     try {
       final mark=File('${dir.path}/mark.gray');
@@ -147,6 +179,7 @@ Future<void> checkCandidate() async {
     } finally {if(await branded.exists())await branded.delete();}
 
     // All 256 grayscale values must survive lossless model-mask archiving.
+    stage('prepare_grayscale_masks');
     final plan=PersonIsolationPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),
       hasAudio:true,startMs:0,durationMs:1000);
     final batch=plan.batches.single;
@@ -163,14 +196,15 @@ Future<void> checkCandidate() async {
     await manifest.writeAsString(plan.maskManifest());
     final composite=File('${dir.path}/person.mp4');
     await ff(plan.arguments(manifest.path,composite.path,compressed:true));
-    final compositeInfo=await ProExportMedia.probe(composite);
+    final compositeInfo=await qaProbe(composite);
     require(compositeInfo.hasVideo&&compositeInfo.hasAudio&&(compositeInfo.durationMs-1000).abs()<150,'Candidate mask composite streams/duration');
     require(sha256.convert(await src.readAsBytes()).toString()==hash,'Original source changed');
-    debugPrint('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'exports':rows,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
+    stage('validate_final_report');
+    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'exports':rows,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
       'proxy':true,'layers':true,'smart':true,'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true})}');
-    debugPrint('WE_CUT_CANDIDATE_PASS');
+    print('WE_CUT_CANDIDATE_PASS');
   } catch(error,stack) {
-    debugPrint('WE_CUT_CANDIDATE_FAIL $error');
+    print('WE_CUT_CANDIDATE_FAIL stage=$_previousStage error=$error');
     debugPrint('$stack');
   } finally {
     if(cleanup!=null&&await cleanup.exists())await cleanup.delete(recursive:true);

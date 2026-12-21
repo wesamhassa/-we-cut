@@ -90,3 +90,46 @@ https://pub.dev/packages/ffmpeg_kit_flutter_new_full/versions/3.0.0/changelog
 Missing attribution fails the isolated check. Cisco's patent FAQ
 https://www.openh264.org/faq.html must be applied to the exact redistribution
 mode before adopting OpenH264. The default Full GPL engine remains unchanged.
+
+
+## 2026-12-21 — expanded QA result and open gates
+
+- Stable [build and audit 50865691923](https://github.com/wesamhassa/-we-cut/actions/runs/50865691923):
+  success, local ARM64 APK 81,457,559 bytes; publication skipped.
+- Stable [Android visual QA 50865691798](https://github.com/wesamhassa/-we-cut/actions/runs/50865691798):
+  success; 120 compared frames at 720p/30 fps, 5 Mbps; mean SSIM
+  0.99835954, export times 2620 and 2533 ms, output duration 4011 ms
+  and 2,524,705 bytes. The emulator used software fallback, not verified
+  physical Android hardware acceleration.
+- Earlier [isolated candidate runtime 50863950022](https://github.com/wesamhassa/-we-cut/actions/runs/50863950022):
+  passed the smaller coverage set (1000/2500 kbps, 60 compared frames,
+  mean SSIM 0.969049/0.971857 and 96,256 decoded audio samples).
+- Expanded [isolated candidate 50865691843](https://github.com/wesamhassa/-we-cut/actions/runs/50865691843):
+  ARM64 compilation and native evidence passed: 79,342,135 bytes,
+  SHA-256 ee47224cc813ed43ed308a9e6a613aca9ba7f3a3a3d91bc83fde0ee6b23b1bc9.
+  The Android runtime stage timed out after eight minutes with no
+  intermediate test marker. The cause is unknown; no expanded parity,
+  quality or speed result can be inferred. The harness now records
+  numbered stages and elapsed time, bounds individual stalled stages to
+  120 seconds and the suite to 720 seconds, and stops only the isolated
+  emulator app on exit. QA-only native commands no longer use stdout
+  as the null muxer target. Production behavior and codec remain unchanged.
+- The expanded run's separate dependency audit passed its notice
+  requirement, reporting 136 declared and 11 unresolved POM licenses.
+  The exact candidate AAR was com.antonkarpenko:ffmpeg-kit-full:2.3.0.
+  Its embedded NOTICE identified FFmpegKit 8.1.3 / FFmpeg n8.1.3,
+  LGPL-3.0-or-later and build source
+  https://github.com/sk3llo/ffmpeg-kit/tree/android-apple-8.1.3
+  at commit e6cd910cd704. The x86_64 runtime startup log instead printed
+  FFmpegKit 8.0.0. Reconcile wrapper and native version strings with the
+  exact AAR binaries before any adoption. Notice presence is not proof
+  of complete source provenance or redistribution compliance.
+- Unresolved POM metadata: Guava failureaccess, guava, listenablefuture;
+  protobuf-javalite; commons-io; four Flutter release embedding/ABI
+  coordinates (same engine revision); tika-core; slf4j-api. Missing POM
+  license metadata is not a finding that these libraries are unlicensed.
+  Exact-version upstream license texts, attribution and native
+  source/relinking and patent review remain open.
+
+No change to release approval. The stable engine is retained until runtime
+parity and distribution review are complete; no new APK is published.
