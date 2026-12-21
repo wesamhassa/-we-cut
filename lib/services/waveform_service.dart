@@ -5,12 +5,16 @@ import 'package:path_provider/path_provider.dart';
 import 'waveform_peaks.dart';
 
 class WaveformService {
-  static Future<List<double>> extract(String input, Duration duration) async {
-    if (duration <= Duration.zero || duration > const Duration(hours: 24)) {
+  static Future<List<double>> extractRange(String input,Duration start,Duration duration) {
+    if(start<Duration.zero||duration>const Duration(minutes:10))throw const FormatException('Unsupported range');
+    return extract(input,duration,start:start);
+  }
+  static Future<List<double>> extract(String input, Duration duration,{Duration start=Duration.zero}) async {
+    if (start < Duration.zero || duration <= Duration.zero || duration > const Duration(hours: 24)) {
       throw const FormatException('Unsupported duration');
     }
     final source = File(input);
-    if (!await source.exists() || input.contains('"') || input.contains('\\') || input.contains('\n')) {
+    if (!await source.exists()) {
       throw const FormatException('Invalid audio path');
     }
     final root = await getTemporaryDirectory();
@@ -18,7 +22,8 @@ class WaveformService {
     try {
       final out = File(dir.path + '/audio.pcm');
       final seconds = duration.inMilliseconds / 1000;
-      final session = await FFmpegKit.execute('-y -i "$input" -t $seconds -map 0:a:0 -vn -ac 1 -ar 1000 -f s16le "' + out.path + '"');
+      final session = await FFmpegKit.executeWithArguments(['-y','-ss',(start.inMilliseconds/1000).toStringAsFixed(3),'-i',input,
+        '-t','$seconds','-map','0:a:0','-vn','-ac','1','-ar','1000','-f','s16le',out.path]);
       if (!ReturnCode.isSuccess(await session.getReturnCode()) || !await out.exists()) {
         throw const FormatException('Waveform extraction failed');
       }

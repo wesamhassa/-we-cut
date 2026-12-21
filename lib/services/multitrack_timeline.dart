@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'layer_render_plan.dart';
+import 'effects_plan.dart';
 
 const timelineFps=30;
 const timelineRate=48000;
@@ -14,23 +15,74 @@ enum TimelineTrack {video,overlay,audio1,audio2}
 enum TimelineCorner {topLeft,topRight,bottomLeft,bottomRight}
 enum TimelineAspect {original,landscape,portrait,square}
 
+/// Linear start/end keyframes for visual layers; all values are normalized.
+class TimelineMotion {
+  const TimelineMotion(this.from,this.to);
+  final LayerTransform from,to;
+  void validate(){from.validate();to.validate();}
+  static Map<String,dynamic> _encode(LayerTransform t)=>{'x':t.x,'y':t.y,'size':t.size};
+  static LayerTransform _decode(Map<String,dynamic> j)=>LayerTransform((j['x'] as num).toDouble(),(j['y'] as num).toDouble(),(j['size'] as num).toDouble());
+  Map<String,dynamic> toJson()=>{'from':_encode(from),'to':_encode(to)};
+  factory TimelineMotion.fromJson(Map<String,dynamic> j){
+    final value=TimelineMotion(_decode(j['from'] as Map<String,dynamic>),_decode(j['to'] as Map<String,dynamic>));
+    value.validate();return value;
+  }
+  TimelineMotion slice(double a,double b)=>TimelineMotion(from.at(to,a),from.at(to,b));
+}
+class TimelineTitle {
+  const TimelineTitle({required this.id,required this.text,required this.startFrame,required this.endFrame,
+    this.motion=const TimelineMotion(LayerTransform(.5,.85,.8),LayerTransform(.5,.85,.8)),this.gold=false,this.dark=true,this.opacity=1});
+  final String id,text;
+  final int startFrame,endFrame;
+  final TimelineMotion motion;
+  final bool gold,dark;
+  final double opacity;
+  int get length=>endFrame-startFrame;
+  void validate(int duration){
+    motion.validate();
+    if(id.isEmpty||id.length>128||text.trim().isEmpty||text.length>240||startFrame<0||endFrame>duration||
+      length<timelineMinFrames||!opacity.isFinite||opacity<0||opacity>1)throw const FormatException('عنوان غير صالح.');
+  }
+  TimelineTitle withValues({String? text,int? startFrame,int? endFrame,TimelineMotion? motion,bool? gold,bool? dark,double? opacity})=>
+    TimelineTitle(id:id,text:text??this.text,startFrame:startFrame??this.startFrame,endFrame:endFrame??this.endFrame,
+      motion:motion??this.motion,gold:gold??this.gold,dark:dark??this.dark,opacity:opacity??this.opacity);
+  Map<String,dynamic> toJson()=>{'id':id,'text':text,'startFrame':startFrame,'endFrame':endFrame,'motion':motion.toJson(),
+    'gold':gold,'dark':dark,'opacity':opacity};
+  factory TimelineTitle.fromJson(Map<String,dynamic> j)=>TimelineTitle(id:j['id'] as String,text:j['text'] as String,
+    startFrame:j['startFrame'] as int,endFrame:j['endFrame'] as int,motion:TimelineMotion.fromJson(j['motion'] as Map<String,dynamic>),
+    gold:j['gold'] as bool,dark:j['dark'] as bool,opacity:(j['opacity'] as num).toDouble());
+}
 class TimelineClip {
   const TimelineClip({required this.id,required this.file,required this.label,required this.track,
     required this.sourceFrames,required this.inFrame,required this.outFrame,required this.hasAudio,
-    this.startFrame=0,this.gain=1,this.corner=TimelineCorner.bottomRight});
+    this.startFrame=0,this.gain=1,this.corner=TimelineCorner.bottomRight,this.effect,this.effectStrength=60,
+    this.transition=TransitionKind.cut,this.transitionFrames=0,this.motion});
   final String id,file,label;
   final TimelineTrack track;
   final int sourceFrames,inFrame,outFrame,startFrame;
   final bool hasAudio;
   final double gain;
   final TimelineCorner corner;
+  final VideoEffectKind? effect;
+  final int effectStrength,transitionFrames;
+  final TransitionKind transition;
+  final TimelineMotion? motion;
   int get length=>outFrame-inFrame;
   int get endFrame=>startFrame+length;
-  TimelineClip withValues({String? id,int? inFrame,int? outFrame,int? startFrame,double? gain,TimelineCorner? corner})=>
+  TimelineClip withValues({String? id,int? inFrame,int? outFrame,int? startFrame,double? gain,TimelineCorner? corner,
+    VideoEffectKind? effect,bool clearEffect=false,int? effectStrength,TransitionKind? transition,int? transitionFrames,
+    TimelineMotion? motion,bool clearMotion=false})=>
     TimelineClip(id:id??this.id,file:file,label:label,track:track,sourceFrames:sourceFrames,
       inFrame:inFrame??this.inFrame,outFrame:outFrame??this.outFrame,hasAudio:hasAudio,
-      startFrame:startFrame??this.startFrame,gain:gain??this.gain,corner:corner??this.corner);
+      startFrame:startFrame??this.startFrame,gain:gain??this.gain,corner:corner??this.corner,
+      effect:clearEffect?null:effect??this.effect,effectStrength:effectStrength??this.effectStrength,
+      transition:transition??this.transition,transitionFrames:transitionFrames??this.transitionFrames,
+      motion:clearMotion?null:motion??this.motion);
   void validate(){
+    motion?.validate();
+    if(effectStrength<0||effectStrength>100||(effect!=null&&track!=TimelineTrack.video&&track!=TimelineTrack.overlay)||
+      (motion!=null&&track!=TimelineTrack.overlay)||(transition==TransitionKind.cut?transitionFrames!=0:
+      track!=TimelineTrack.video||transitionFrames<6||transitionFrames>60))throw const FormatException('إعدادات مؤثر أو انتقال غير صالحة.');
     if(id.isEmpty||id.length>128||file.isEmpty||file.length>4096||label.isEmpty||label.length>512||
       sourceFrames<timelineMinFrames||inFrame<0||outFrame>sourceFrames||length<timelineMinFrames||
       startFrame<0||gain<0||gain>2||!gain.isFinite||
@@ -40,12 +92,16 @@ class TimelineClip {
     }
   }
   Map<String,dynamic> toJson()=>{'id':id,'file':file,'label':label,'track':track.name,'sourceFrames':sourceFrames,
-    'inFrame':inFrame,'outFrame':outFrame,'startFrame':startFrame,'hasAudio':hasAudio,'gain':gain,'corner':corner.name};
+    'inFrame':inFrame,'outFrame':outFrame,'startFrame':startFrame,'hasAudio':hasAudio,'gain':gain,'corner':corner.name,'effect':effect?.name,'effectStrength':effectStrength,
+    'transition':transition.name,'transitionFrames':transitionFrames,'motion':motion?.toJson()};
   factory TimelineClip.fromJson(Map<String,dynamic> j){
     final c=TimelineClip(id:j['id'] as String,file:j['file'] as String,label:j['label'] as String,
       track:TimelineTrack.values.byName(j['track'] as String),sourceFrames:j['sourceFrames'] as int,
       inFrame:j['inFrame'] as int,outFrame:j['outFrame'] as int,startFrame:j['startFrame'] as int,
-      hasAudio:j['hasAudio'] as bool,gain:(j['gain'] as num).toDouble(),corner:TimelineCorner.values.byName(j['corner'] as String));
+      hasAudio:j['hasAudio'] as bool,gain:(j['gain'] as num).toDouble(),corner:TimelineCorner.values.byName(j['corner'] as String),
+      effect:j['effect']==null?null:VideoEffectKind.values.byName(j['effect'] as String),effectStrength:(j['effectStrength']??60) as int,
+      transition:TransitionKind.values.byName((j['transition']??'cut') as String),transitionFrames:(j['transitionFrames']??0) as int,
+      motion:j['motion']==null?null:TimelineMotion.fromJson(j['motion'] as Map<String,dynamic>));
     c.validate();return c;
   }
 }
@@ -59,23 +115,36 @@ class TimelinePlacement {
 /// Immutable frame-based edit decision list. Main video ripples; timed lanes
 /// are absolute and must not overlap within their own lane or exceed the video.
 class TimelineProject {
-  TimelineProject({required List<TimelineClip> clips,this.aspect=TimelineAspect.original}):clips=List.unmodifiable(clips){validate();}
+  TimelineProject({required List<TimelineClip> clips,List<TimelineTitle> titles=const [],this.aspect=TimelineAspect.original}):
+    clips=List.unmodifiable(clips),titles=List.unmodifiable(titles){validate();}
   final List<TimelineClip> clips;
+  final List<TimelineTitle> titles;
   final TimelineAspect aspect;
   List<TimelineClip> lane(TimelineTrack t)=>clips.where((c)=>c.track==t).toList();
-  int get duration=>lane(TimelineTrack.video).fold(0,(a,c)=>a+c.length);
+  int get duration=>lane(TimelineTrack.video).fold(0,(a,c)=>a+c.length-c.transitionFrames);
   TimelineClip clip(String id)=>clips.firstWhere((c)=>c.id==id);
   List<TimelinePlacement> placements(TimelineTrack t){
     final list=lane(t);
     if(t!=TimelineTrack.video){list.sort((a,b)=>a.startFrame.compareTo(b.startFrame));return list.map((c)=>TimelinePlacement(c,c.startFrame)).toList();}
     var offset=0;
-    return [for(final c in list)TimelinePlacement(c,(offset+=c.length)-c.length)];
+    final result=<TimelinePlacement>[];
+    for(final c in list){offset-=c.transitionFrames;result.add(TimelinePlacement(c,offset));offset+=c.length;}
+    return result;
   }
   TimelinePlacement placement(String id)=>placements(clip(id).track).firstWhere((p)=>p.clip.id==id);
   void validate(){
     if(clips.isEmpty||clips.length>12||lane(TimelineTrack.video).isEmpty||lane(TimelineTrack.video).length>6||
       duration>timelineMaxFrames||clips.map((c)=>c.id).toSet().length!=clips.length)throw const FormatException('حتى 12 مقطعًا و6 مقاطع فيديو و10 دقائق لكل مشروع.');
     for(final c in clips){c.validate();}
+    final main=lane(TimelineTrack.video);
+    for(var i=0;i<main.length;i++){
+      final incoming=main[i].transitionFrames,outgoing=i+1<main.length?main[i+1].transitionFrames:0;
+      if((i==0&&incoming!=0)||incoming+outgoing>=main[i].length)throw const FormatException('مدة الانتقال تتجاوز المساحة المتاحة بين المقاطع.');
+    }
+    if(titles.length>4||{...clips.map((c)=>c.id),...titles.map((t)=>t.id)}.length!=clips.length+titles.length)throw const FormatException('حتى أربعة عناوين مستقلة.');
+    var titleEnd=0;
+    final sorted=[...titles]..sort((a,b)=>a.startFrame.compareTo(b.startFrame));
+    for(final t in sorted){t.validate(duration);if(t.startFrame<titleEnd)throw const FormatException('العناوين في المسار نفسه لا تتداخل.');titleEnd=t.endFrame;}
     for(final t in TimelineTrack.values.where((t)=>t!=TimelineTrack.video)){
       var end=0;
       for(final pos in placements(t)){
@@ -84,30 +153,39 @@ class TimelineProject {
       }
     }
   }
-  TimelineProject withAspect(TimelineAspect value)=>TimelineProject(clips:clips,aspect:value);
-  TimelineProject add(TimelineClip value)=>TimelineProject(clips:[...clips,value],aspect:aspect);
+  TimelineProject withAspect(TimelineAspect value)=>TimelineProject(clips:clips,titles:titles,aspect:value);
+  TimelineProject add(TimelineClip value)=>TimelineProject(clips:[...clips,value],titles:titles,aspect:aspect);
   TimelineProject replace(TimelineClip value){
     clip(value.id);
-    return TimelineProject(clips:[for(final c in clips)c.id==value.id?value:c],aspect:aspect);
+    return TimelineProject(clips:[for(final c in clips)c.id==value.id?value:c],titles:titles,aspect:aspect);
   }
   TimelineProject remove(String id){
-    clip(id);return TimelineProject(clips:clips.where((c)=>c.id!=id).toList(),aspect:aspect);
+    final c=clip(id);
+    final list=clips.where((v)=>v.id!=id).toList();
+    // First clip cannot have an incoming transition; other boundaries follow the incoming clip.
+    if(c.track==TimelineTrack.video&&list.any((v)=>v.track==TimelineTrack.video)){
+      final first=list.indexWhere((v)=>v.track==TimelineTrack.video);
+      list[first]=list[first].withValues(transition:TransitionKind.cut,transitionFrames:0);
+    }
+    return TimelineProject(clips:list,titles:titles,aspect:aspect);
   }
   TimelineProject split(String id,int playhead,String newId){
     final pos=placement(id),c=pos.clip;
     final delta=playhead-pos.start;
     if(delta<timelineMinFrames||delta>c.length-timelineMinFrames)throw const FormatException('ضع مؤشر التشغيل داخل المقطع واترك 0.2 ثانية على كل جانب.');
     final source=c.inFrame+delta;
-    return TimelineProject(aspect:aspect,clips:[for(final item in clips)
-      if(item.id==id)...[c.withValues(outFrame:source),c.withValues(id:newId,inFrame:source,
-        startFrame:c.track==TimelineTrack.video?0:playhead)]else item]);
+    final first=c.withValues(outFrame:source,motion:c.motion?.slice(0,delta/c.length));
+    final second=c.withValues(id:newId,inFrame:source,startFrame:c.track==TimelineTrack.video?0:playhead,
+      transition:TransitionKind.cut,transitionFrames:0,motion:c.motion?.slice(delta/c.length,1));
+    return TimelineProject(aspect:aspect,titles:titles,clips:[for(final item in clips)if(item.id==id)...[first,second]else item]);
   }
   TimelineProject reorderVideo(String id,int index){
     final c=clip(id);
     if(c.track!=TimelineTrack.video)throw const FormatException('ليس مقطع فيديو رئيسيًا.');
     final main=lane(TimelineTrack.video)..removeWhere((v)=>v.id==id);
     main.insert(index.clamp(0,main.length).toInt(),c);
-    return TimelineProject(clips:[...main,...clips.where((v)=>v.track!=TimelineTrack.video)],aspect:aspect);
+    main[0]=main[0].withValues(transition:TransitionKind.cut,transitionFrames:0);
+    return TimelineProject(clips:[...main,...clips.where((v)=>v.track!=TimelineTrack.video)],titles:titles,aspect:aspect);
   }
   int snappedStart(String id,int proposed,int playhead){
     final c=clip(id);
@@ -133,13 +211,21 @@ class TimelineProject {
     final start=snap?snappedStart(id,proposed,playhead):proposed;
     return replace(c.withValues(startFrame:start));
   }
-  Map<String,dynamic> toJson()=>{'version':1,'aspect':aspect.name,'clips':clips.map((c)=>c.toJson()).toList()};
+  TimelineProject addTitle(TimelineTitle t)=>TimelineProject(clips:clips,titles:[...titles,t],aspect:aspect);
+  TimelineProject replaceTitle(TimelineTitle t){
+    if(!titles.any((v)=>v.id==t.id))throw const FormatException('Unknown title');
+    return TimelineProject(clips:clips,titles:[for(final v in titles)v.id==t.id?t:v],aspect:aspect);
+  }
+  TimelineProject removeTitle(String id)=>TimelineProject(clips:clips,titles:titles.where((t)=>t.id!=id).toList(),aspect:aspect);
+  Map<String,dynamic> toJson()=>{'version':1,'aspect':aspect.name,'clips':clips.map((c)=>c.toJson()).toList(),'titles':titles.map((t)=>t.toJson()).toList()};
   factory TimelineProject.fromJson(Map<String,dynamic> j){
     if(j['version']!=1)throw const FormatException('إصدار مشروع غير مدعوم.');
     final list=j['clips'] as List;
     if(list.length>12)throw const FormatException('Too many clips');
+    final titles=(j['titles']??[]) as List;
+    if(titles.length>4)throw const FormatException('Too many titles');
     return TimelineProject(clips:list.map((c)=>TimelineClip.fromJson(c as Map<String,dynamic>)).toList(),
-      aspect:TimelineAspect.values.byName(j['aspect'] as String));
+      titles:titles.map((t)=>TimelineTitle.fromJson(t as Map<String,dynamic>)).toList(),aspect:TimelineAspect.values.byName(j['aspect'] as String));
   }
 }
 class TimelineHistory {
@@ -181,12 +267,15 @@ class TimelineRenderPlan {
       throw const FormatException('نطاق معاينة أو أبعاد غير صالحة.');
     }
   }
-  List<String> arguments(String output){
+  List<TimelineTitle> get visibleTitles=>project.titles.where((t)=>t.startFrame<start+frames&&t.endFrame>start&&t.opacity>0).toList();
+  List<String> arguments(String output,{Map<String,String> titleImages=const {}}){
     validate();
-    if(output.isEmpty||project.clips.any((c)=>c.file==output))throw const FormatException('مسار إخراج غير آمن.');
+    if(output.isEmpty||project.clips.any((c)=>c.file==output)||titleImages.values.contains(output)||
+      visibleTitles.any((t)=>titleImages[t.id]?.isNotEmpty!=true))throw const FormatException('مسار إخراج غير آمن.');
     final w=canvas.width,h=canvas.height;
     final args=<String>['-y','-filter_complex_threads','1'];
     final filters=<String>[],videoLabels=<String>[],audioLabels=<String>[],mix=<String>['basea'];
+    final spans=<({int start,int end,TimelineClip clip})>[];
     var input=0,serial=0;
     int addInput(TimelineClip c,int offset,int count){
       final i=input++;
@@ -198,37 +287,92 @@ class TimelineRenderPlan {
       return '[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,'
         'asetpts=PTS-STARTPTS,apad,atrim=end_sample=$samples,asetpts=N/SR/TB,volume=${gain.toStringAsFixed(5)}';
     }
-    // Base video must cover the interval without gaps.
-    for(final p in project.placements(TimelineTrack.video)){
-      final a=math.max(p.start,start),b=math.min(p.end,start+frames);
+    // A preview beginning/ending inside a transition must render the whole
+    // overlapping boundary first, then slice. This preserves fade phase.
+    final main=project.placements(TimelineTrack.video);
+    var windowStart=start,windowEnd=start+frames;
+    for(var i=1;i<main.length;i++){
+      final left=main[i].start,right=main[i-1].end;
+      if(windowStart>left&&windowStart<right)windowStart=left;
+      if(windowEnd>left&&windowEnd<right)windowEnd=right;
+    }
+    String effect(TimelineClip c)=>c.effect!=null&&c.effectStrength>0?',${c.effect!.expression(c.effectStrength)}':'';
+    for(final p in main){
+      final a=math.max(p.start,windowStart),b=math.min(p.end,windowEnd);
       if(b<=a)continue;
       final n=b-a,i=addInput(p.clip,a-p.start,n),s=serial++;
       final v='v$s',au='a$s';
       filters.add('[${i}:v:0]setpts=PTS-STARTPTS,fps=30:start_time=0,'
         'scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,'
-        'setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(n)},trim=end_frame=$n,setpts=N/(30*TB)[$v]');
+        'setsar=1${effect(p.clip)},format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(n)},trim=end_frame=$n,settb=1/30,setpts=N,fps=30[$v]');
       if(p.clip.hasAudio){filters.add('${normalizedAudio(i,n,p.clip.gain)}[$au]');}
       else{filters.add('anullsrc=r=48000:cl=stereo,atrim=end_sample=${n*timelineSamplesPerFrame},'
           'aformat=sample_fmts=fltp,asetpts=N/SR/TB[$au]');}
-      videoLabels.add(v);audioLabels.add(au);
+      videoLabels.add(v);audioLabels.add(au);spans.add((start:a,end:b,clip:p.clip));
     }
-    final pairs=[for(var i=0;i<videoLabels.length;i++) '[${videoLabels[i]}][${audioLabels[i]}]'].join();
-    filters.add('${pairs}concat=n=${videoLabels.length}:v=1:a=1[basev][basea]');
+    var mergedV=videoLabels.first,mergedA=audioLabels.first;
+    for(var i=1;i<spans.length;i++){
+      final previous=spans[i-1],current=spans[i],overlap=previous.end-current.start;
+      final v='joinedv$i',a='joineda$i';
+      if(overlap==0){
+        filters.add('[$mergedV][$mergedA][${videoLabels[i]}][${audioLabels[i]}]concat=n=2:v=1:a=1[cv$i][ca$i]');
+        filters.add('[cv$i]fps=30,format=yuv420p,settb=1/30,setpts=N,fps=30[$v]');
+        filters.add('[ca$i]asetpts=N/SR/TB[$a]');
+      }else{
+        filters.add('[$mergedV][${videoLabels[i]}]xfade=transition=${current.clip.transition.native}:duration=${timelineSeconds(overlap)}:offset=${timelineSeconds(current.start-windowStart)}[xv$i]');
+        filters.add('[xv$i]fps=30,format=yuv420p,settb=1/30,setpts=N,fps=30[$v]');
+        filters.add('[$mergedA][${audioLabels[i]}]acrossfade=nb_samples=${overlap*timelineSamplesPerFrame}:c1=tri:c2=tri[$a]');
+      }
+      mergedV=v;mergedA=a;
+    }
+    final crop=start-windowStart,endCrop=crop+frames;
+    filters.add('[$mergedV]tpad=stop_mode=clone:stop_duration=0.2,trim=start_frame=$crop:end_frame=$endCrop,settb=1/30,setpts=N,fps=30[basev]');
+    filters.add('[$mergedA]apad,atrim=start_sample=${crop*timelineSamplesPerFrame}:end_sample=${endCrop*timelineSamplesPerFrame},asetpts=N/SR/TB[basea]');
     var lastVideo='basev';
+    String linear(double a,double b,String clock)=>'(${a.toStringAsFixed(5)}+${(b-a).toStringAsFixed(5)}*$clock)';
+    // Dynamic scale is evaluated on local clip time, position on the project
+    // clock; both retain the same phase in a sliced preview.
+    void animatedLayer({required int i,required int offset,required int elapsed,required int count,required int length,
+      required TimelineMotion motion,required double opacity,required String prefix,required String extra}){
+      final s=serial++,ov='ov$s',out='vo$s';
+      final local='clip((t+${timelineSeconds(elapsed)})/${timelineSeconds(length)},0,1)';
+      final global='clip((t+${timelineSeconds(elapsed-offset)})/${timelineSeconds(length)},0,1)';
+      final size=linear(motion.from.size,motion.to.size,local);
+      final x=linear(motion.from.x,motion.to.x,global),y=linear(motion.from.y,motion.to.y,global);
+      final sw="max(2,trunc($w*$size/2)*2)",sh="max(2,trunc($h*$size/2)*2)";
+      filters.add("[${i}:v:0]$prefix$extra,format=rgba,colorchannelmixer=aa=${opacity.toStringAsFixed(4)},"
+        "scale=w='$sw':h='$sh':force_original_aspect_ratio=decrease:force_divisible_by=2:eval=frame,setsar=1,format=yuva420p,"
+        "trim=end_frame=$count,setpts=N/(30*TB)+${timelineSeconds(offset)}/TB[$ov]");
+      filters.add("[$lastVideo][$ov]overlay=x='(W-w)*$x':y='(H-h)*$y':eval=frame:eof_action=pass:repeatlast=0:"
+        "enable='gte(t,${timelineSeconds(offset)})*lt(t,${timelineSeconds(offset+count)})'[$out]");
+      lastVideo=out;
+    }
     for(final p in project.placements(TimelineTrack.overlay)){
       final a=math.max(p.start,start),b=math.min(p.end,start+frames);
       if(b<=a)continue;
-      final count=b-a,offset=a-start,i=addInput(p.clip,a-p.start,count),s=serial++;
-      final ov='ov$s',out='vo$s';
+      final count=b-a,offset=a-start,i=addInput(p.clip,a-p.start,count);
+      if(p.clip.motion!=null){
+        animatedLayer(i:i,offset:offset,elapsed:a-p.start,count:count,length:p.clip.length,motion:p.clip.motion!,opacity:1,
+          prefix:'setpts=PTS-STARTPTS,fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=${timelineSeconds(count)}',extra:effect(p.clip));
+        continue;
+      }
+      final s=serial++,ov='ov$s',out='vo$s';
       final ow=math.max(36,w~/6*2),oh=math.max(36,h~/6*2),margin=math.max(4,math.min(w,h)~/40);
       final left=p.clip.corner==TimelineCorner.topLeft||p.clip.corner==TimelineCorner.bottomLeft;
       final top=p.clip.corner==TimelineCorner.topLeft||p.clip.corner==TimelineCorner.topRight;
       final x=left?'$margin':'main_w-overlay_w-$margin',y=top?'$margin':'main_h-overlay_h-$margin';
       filters.add('[${i}:v:0]setpts=PTS-STARTPTS,fps=30:start_time=0,scale=$ow:$oh:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-        'setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(count)},trim=end_frame=$count,'
+        'setsar=1${effect(p.clip)},format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(count)},trim=end_frame=$count,'
         'setpts=N/(30*TB)+${timelineSeconds(offset)}/TB[$ov]');
       filters.add('[$lastVideo][$ov]overlay=x=$x:y=$y:eof_action=pass:repeatlast=0:enable=\'gte(t,${timelineSeconds(offset)})*lt(t,${timelineSeconds(offset+count)})\'[$out]');
       lastVideo=out;
+    }
+    for(final title in visibleTitles){
+      final a=math.max(title.startFrame,start),b=math.min(title.endFrame,start+frames),count=b-a;
+      final i=input++;
+      args.addAll(['-threads','1','-loop','1','-framerate','30','-t',timelineSeconds(count+1),'-i',titleImages[title.id]!]);
+      animatedLayer(i:i,offset:a-start,elapsed:a-title.startFrame,count:count,length:title.length,motion:title.motion,
+        opacity:title.opacity,prefix:'setpts=PTS-STARTPTS,fps=30:start_time=0',extra:'');
     }
     for(final track in [TimelineTrack.audio1,TimelineTrack.audio2]){
       for(final p in project.placements(track)){

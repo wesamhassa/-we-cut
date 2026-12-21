@@ -167,7 +167,7 @@ jobs:
             dart run tests/recovery_check.dart
           fi
 
-      - name: Check multitrack timeline edits, sync and compositing
+      - name: Check unified timeline, transitions, keyframes, titles and audio sync
         run: |
           if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
             dart run tests/multitrack_timeline_check.dart --smoke

@@ -17,6 +17,7 @@ import 'person_isolation_plan.dart';
 import 'person_mask_bridge.dart';
 import 'person_checkpoint_store.dart';
 import 'multitrack_timeline.dart';
+import 'timeline_title_renderer.dart';
 
 /// Optional capability probe. Null means this native build did not report its
 /// filters; actual execution still validates the outcome and reports errors.
@@ -61,7 +62,21 @@ class EffectsRenderJob {
       final file=File(path);
       if(!await file.exists()||await file.length()==0)throw StateError('ملف من ملفات المشروع مفقود.');
     }
-    return _render(plan.arguments,plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
+    Directory? temp;
+    try{
+      final images=<String,String>{};
+      if(plan.visibleTitles.isNotEmpty){
+        temp=await (await getTemporaryDirectory()).createTemp('wecut_timeline_titles_');
+        var index=0;
+        for(final title in plan.visibleTitles){
+          if(_cancelled)throw const ProExportCancelled();
+          final file=File(p.join(temp.path,'title_${index++}.png'));
+          await TimelineTitleRenderer.write(title,file);
+          images[title.id]=file.path;
+        }
+      }
+      return await _render((output)=>plan.arguments(output,titleImages:images),plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
+    }finally{if(temp!=null){try{await temp.delete(recursive:true);}catch(_){}}}
   }
 
   Future<File> layers(LayerRenderPlan plan, void Function(double) progress) {

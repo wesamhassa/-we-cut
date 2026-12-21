@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 import '../lib/services/layer_render_plan.dart';
 import '../lib/services/multitrack_timeline.dart';
+import '../lib/services/effects_plan.dart';
 import '../lib/services/recovery_files.dart';
 import '../lib/services/studio_draft_store.dart';
 
@@ -43,6 +44,22 @@ Future<void> main(List<String> args)async{
   check(plan.frames==180&&preview.frames==105&&preview.canvas.width==160,'Preview interval and resolution');
   check(plan.arguments('out.mp4').contains('-filter_complex'),'Composable plan');
   reject(()=>plan.arguments(a.file));
+  const motion=TimelineMotion(LayerTransform(0,1,.3),LayerTransform(1,1,.3));
+  final title=TimelineTitle(id:'title',text:'عنوان عربي',startFrame:100,endFrame:130,
+    motion:const TimelineMotion(LayerTransform(0,0,.5),LayerTransform(1,0,.5)));
+  final decorated=TimelineProject(clips:[a,b.withValues(transition:TransitionKind.fade,transitionFrames:30,
+    effect:VideoEffectKind.monochrome,effectStrength:100),pip.withValues(motion:motion)],titles:[title]);
+  check(decorated.duration==150&&decorated.placement('b').start==60,'Transition overlap accounted exactly');
+  reject(()=>decorated.replace(decorated.clip('b').withValues(transitionFrames:60,inFrame:40,outFrame:80)));
+  reject(()=>decorated.addTitle(const TimelineTitle(id:'overlapping',text:'second',startFrame:105,endFrame:140)));
+  final restoredDecorated=TimelineProject.fromJson(jsonDecode(jsonEncode(decorated.toJson())) as Map<String,dynamic>);
+  check(restoredDecorated.clip('b').effect==VideoEffectKind.monochrome&&restoredDecorated.titles.single.text=='عنوان عربي'&&
+    restoredDecorated.clip('pip').motion!.to.x==1,'Effect, transition, Arabic text and motion roundtrip');
+  final legacy=project.toJson();legacy.remove('titles');
+  for(final c in legacy['clips'] as List){(c as Map).remove('effect');c.remove('effectStrength');c.remove('transition');c.remove('transitionFrames');c.remove('motion');}
+  check(TimelineProject.fromJson(legacy).duration==180,'Existing legacy timeline draft still opens');
+  final motionSplit=decorated.split('pip',45,'motion2');
+  check(motionSplit.clip('pip').motion!.to.x==.5&&motionSplit.clip('motion2').motion!.from.x==.5,'Motion split preserves continuity');
   final dir=await Directory.systemTemp.createTemp('wecut_timeline_');
   try{
     final paths=[for(final name in ['a.mp4','b.mp4','pip.mp4','one.wav','two.wav']) p.join(dir.path,name)];
@@ -111,5 +128,31 @@ Future<void> main(List<String> args)async{
     check(await tone(output,5,880)<40&&await tone(output,5,660)<40,'No audio after track end');
     check(await tone(sample,.7,880)>100&&await tone(sample,.7,660)>100,'Preview audio aligned with project');
     print('Real FFmpeg composite verifies exact frames, output pixels, source cut, both audio lanes and sliced preview');
+    // Existing effect catalog, true overlap, animated visual and rasterized
+    // title image. Device Flutter rasterization is separate from this test.
+    final png=p.join(dir.path,'title.png');
+    await ff(['-f','lavfi','-i','color=white:s=160x40','-frames:v','1','-threads','1',png]);
+    final animated=real.clips[2].withValues(motion:motion);
+    final unified=TimelineProject(clips:[real.clips[0],real.clips[1].withValues(
+      transition:TransitionKind.fade,transitionFrames:30,effect:VideoEffectKind.monochrome,effectStrength:100),animated],
+      titles:[title]);
+    final ufull=TimelineRenderPlan(project:unified,originalCanvas:const LayerCanvas(320,180));
+    final useek=TimelineRenderPlan(project:unified,originalCanvas:const LayerCanvas(320,180),previewStart:75);
+    final uout=p.join(dir.path,'unified.mp4'),usample=p.join(dir.path,'unified_preview.mp4');
+    final images={title.id:png};
+    reject(()=>ufull.arguments(uout)); // titles cannot silently disappear
+    await ff(ufull.arguments(uout,titleImages:images));await ff(useek.arguments(usample,titleImages:images));
+    await probe(uout,150,320,180);await probe(usample,75,160,90);
+    final mid=await pixels(uout,2.5,20,90),midPreview=await pixels(usample,0,10,45);
+    check(mid[0]>100&&mid[0]<190&&(mid[0]-midPreview[0]).abs()<20,'True overlap and preview phase match');
+    final gray=await pixels(uout,4.7,20,90);
+    check((gray[0]-gray[1]).abs()<10&&(gray[1]-gray[2]).abs()<10,'Clip effect visible');
+    final textPixel=await pixels(uout,3.7,120,10);
+    check(textPixel.every((v)=>v>210),'Raster title visible at interpolated position');
+    final before=await pixels(uout,1.1,30,145),afterMove=await pixels(uout,1.8,190,145);
+    check(before[1]>85&&before[0]<80&&afterMove[1]>85&&afterMove[0]<80,'PIP logical keyframes move visual layer');
+    final early=await tone(uout,2.1,440),late=await tone(uout,2.8,440);
+    check(early>100&&late<early*.7,'Transition shares audio overlap');
+    print('Unified timeline verifies overlap, effect, title sprite, visual keyframes and preview phase');
   }finally{await dir.delete(recursive:true);}
 }
