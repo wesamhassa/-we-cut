@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:crypto/crypto.dart';
 import 'multitrack_timeline.dart';
+import 'media_intake_policy.dart';
 import 'timeline_preview_cache.dart';
 import 'recovery_files.dart';
 import 'studio_draft_store.dart';
@@ -27,10 +28,6 @@ class TimelineProjectPackage {
     final n=value.trim();
     if(n.isEmpty||n.length>80||n.contains(RegExp(r'[\x00-\x1f\x7f]')))throw const FormatException('اسم المشروع غير صالح (حتى 80 حرفًا).');
     return n;
-  }
-  static String _extension(String path){
-    final e=p.extension(path).toLowerCase();
-    return RegExp(r'^\.[a-z0-9]{1,10}$').hasMatch(e)?e:'.media';
   }
   static String _id(int i)=>'asset:$i';
   static Map<String,dynamic> _remap(Map<String,dynamic> input,Map<String,String> mapping){
@@ -64,9 +61,10 @@ class TimelineProjectPackage {
     var done=0;
     for(var i=0;i<stamps.length;i++){
       final s=stamps[i],file=File(s.path);
+      final ext=await MediaIntakePolicy.inspect(file);
       final hash=await recoveryDigest(file);
       if(!await s.matches())throw StateError('تغير ملف أثناء تجهيز الحزمة.');
-      assets.add({'id':_id(i),'ext':_extension(s.path),'bytes':s.bytes,'sha256':hash});
+      assets.add({'id':_id(i),'ext':'.$ext','bytes':s.bytes,'sha256':hash});
       done+=s.bytes;progress?.call(.2*done/total);
     }
     final manifest=utf8.encode(jsonEncode({'version':1,'kind':'timeline','source':_id(0),'data':data,'assets':assets}));
@@ -169,6 +167,8 @@ class TimelineProjectPackage {
           await out.flush();
         }finally{await out.close();}
         if(await recoveryDigest(asset)!=m['sha256'])throw const FormatException('وسائط الحزمة تالفة أو لم يكتمل نقلها.');
+        final ext=await MediaIntakePolicy.inspect(asset);
+        if(p.extension(asset.path)!='.$ext')paths[_id(i)]=(await asset.rename(p.join(dir.path,'media-$i.$ext'))).path;
       }
       if((await input.read(1)).isNotEmpty)throw const FormatException('Unexpected trailing bytes');
       final remapped=_remap(clean,paths),source=await RecoveryFileStamp.capture(paths[_id(0)]!);

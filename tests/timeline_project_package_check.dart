@@ -15,8 +15,8 @@ Future<void> main()async{
   final root=await Directory.systemTemp.createTemp('wecut-project-');
   try{
     final a=File(p.join(root.path,'source.mp4')),b=File(p.join(root.path,'sound.wav'));
-    await a.writeAsBytes(List.generate(1024*1024+17,(i)=>i%251),flush:true);
-    await b.writeAsBytes(List.generate(3000,(i)=>i%173),flush:true);
+    await a.writeAsBytes([...List<int>.from([0,0,0,24,102,116,121,112,105,115,111,109]),...List.generate(1024*1024+5,(i)=>i%251)],flush:true);
+    await b.writeAsBytes([...ascii.encode('RIFF'),0,0,0,0,...ascii.encode('WAVE'),...List.generate(2988,(i)=>i%173)],flush:true);
     final source=await RecoveryFileStamp.capture(a.path);
     final aHash=await recoveryDigest(a),bHash=await recoveryDigest(b);
     final clip=TimelineClip(id:'video',file:a.path,label:'فيديو',track:TimelineTrack.video,sourceFrames:180,inFrame:0,outFrame:180,hasAudio:true,

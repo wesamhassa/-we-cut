@@ -1,3 +1,4 @@
+import 'media_intake_policy.dart';
 /// Trusted, parameter-only effect catalog. No arbitrary commands from packs.
 enum VideoEffectKind {
   cinematic('سينمائي', 'لون', 'eq'),
@@ -128,7 +129,7 @@ class VideoEffectPlan {
     ];
     String sec(int ms) => (ms/1000).toStringAsFixed(3);
     return ['-y','-filter_threads','1',
-      if (preview) ...['-ss',sec(previewStartMs!)], '-i',source,
+      if (preview) ...['-ss',sec(previewStartMs!)], ...MediaIntakePolicy.inputOptions,'-i',source,
       if (preview) ...['-t',sec(durationMs)],
       '-map','0:v:0','-map','0:a:0?','-vf',filters.join(','),
       '-c:v','libx264','-preset',preview ? 'ultrafast' : 'veryfast',
@@ -217,7 +218,7 @@ class TransitionPlan {
     for(var i=0;i<clips.length;i++){
       final clip=clips[i], frames=clips[i].frames;
       final samples=frames*1600; // 48 kHz / 30 fps
-      args.addAll([if(clip.startFrame>0)...['-ss',seconds(clip.startFrame)],'-i',clip.source]);
+      args.addAll([if(clip.startFrame>0)...['-ss',seconds(clip.startFrame)],...MediaIntakePolicy.inputOptions,'-i',clip.source]);
       graph.add('[$i:v:0]setpts=PTS-STARTPTS,scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=$width:$height:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,tpad=stop_mode=clone:stop_duration=${seconds(frames)},trim=end_frame=$frames,setpts=PTS-STARTPTS,fps=30[v$i]');
       graph.add(clip.hasAudio
         ? '[$i:a:0]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=end_sample=$samples,asetpts=N/SR/TB[a$i]'

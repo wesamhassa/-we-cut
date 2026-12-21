@@ -1,3 +1,4 @@
+import 'media_intake_policy.dart';
 import 'dart:math' as math;
 
 /// Position is a fraction of the remaining canvas, size is a fraction of
@@ -100,7 +101,7 @@ class LayerRenderPlan {
     final preview=previewStartMs!=null;
     final size=preview?canvas.half():canvas;
     final w=size.width,h=size.height,d=_sec(durationMs);
-    final args=<String>['-y','-filter_complex_threads','1',if(preview)...['-ss',_sec(offset)],'-i',source];
+    final args=<String>['-y','-filter_complex_threads','1',if(preview)...['-ss',_sec(offset)],...MediaIntakePolicy.inputOptions,'-i',source];
     final graph=<String>[
       '[0:v:0]setpts=PTS-STARTPTS,scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,tpad=stop_mode=clone:stop_duration=$d,trim=duration=$d[base]',
     ];
@@ -111,7 +112,7 @@ class LayerRenderPlan {
       final elapsed=start-l.startMs,localStart=start-offset,localEnd=end-offset,span=end-start;
       final index=input++;
       args.addAll([if(l.isVideo)...[if(elapsed>0)...['-ss',_sec(elapsed)]]
-        else...['-loop','1','-framerate','30'],'-i',l.source]);
+        else...['-loop','1','-framerate','30'],...MediaIntakePolicy.inputOptions,'-i',l.source]);
       final progress="clip((t+${_sec(elapsed)})/${_sec(l.durationMs)},0,1)";
       final factor=_linear(l.from.size,l.to.size,progress);
       final sw="max(2,trunc($w*$factor/2)*2)",sh="max(2,trunc($h*$factor/2)*2)";
@@ -132,7 +133,7 @@ class LayerRenderPlan {
       if(!overlaps(l.startMs,l.endMs))continue;
       final start=math.max(l.startMs,offset),end=math.min(l.endMs,intervalEnd);
       final index=input++,elapsed=start-l.startMs,delay=start-offset;
-      args.addAll([if(elapsed>0)...['-ss',_sec(elapsed)],'-i',l.source]);
+      args.addAll([if(elapsed>0)...['-ss',_sec(elapsed)],...MediaIntakePolicy.inputOptions,'-i',l.source]);
       graph.add('[$index:a:0]$format,atrim=duration=${_sec(end-start)},asetpts=PTS-STARTPTS,volume=${_n(l.gain)},adelay=$delay:all=1,apad,atrim=duration=$d[a$index]');
       tracks.add('a$index');
     }

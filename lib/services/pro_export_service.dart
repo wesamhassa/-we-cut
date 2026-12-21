@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'pro_export_plan.dart';
+import 'media_intake_policy.dart';
 import 'render_performance_policy.dart';
 import 'person_mask_bridge.dart';
 
@@ -21,6 +22,7 @@ class ProExportMedia {
     if (!await file.exists() || await file.length() == 0) {
       throw Exception('الملف المصدر غير متاح أو فارغ.');
     }
+    await MediaIntakePolicy.inspect(file,maxFileBytes:null);
     final session = await FFprobeKit.getMediaInformation(file.path);
     final info = session.getMediaInformation();
     final seconds = double.tryParse(info?.getDuration() ?? '');

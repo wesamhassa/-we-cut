@@ -1,14 +1,15 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'media_intake_policy.dart';
 
 class MediaImportService {
   static const String workspaceRootName = 'WE_CUT';
 
   static Future<Directory> getWorkspaceDirectory(String subFolder) async {
+    if(!MediaIntakePolicy.validComponent(subFolder))throw const FormatException('Invalid workspace folder');
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory(p.join(docs.path, workspaceRootName, subFolder));
     if (!await dir.exists()) {
@@ -21,8 +22,11 @@ class MediaImportService {
     if (filePath.trim().isEmpty) return false;
     final docs = await getApplicationDocumentsDirectory();
     final workspaceRoot = p.normalize(p.join(docs.path, workspaceRootName));
-    final normalizedTarget = p.normalize(filePath);
-    return p.isWithin(workspaceRoot, normalizedTarget);
+    try{
+      final target=await File(filePath).resolveSymbolicLinks();
+      final canonicalRoot=await Directory(workspaceRoot).resolveSymbolicLinks();
+      return p.isWithin(canonicalRoot,target);
+    }catch(_){return false;}
   }
 
   static Future<File> importPickedFile({
@@ -31,70 +35,44 @@ class MediaImportService {
     required String prefix,
     required String fallbackExtension,
   }) async {
-    final workspace = await getWorkspaceDirectory(subFolder);
-    final rawExt = p.extension(pickedFile.name).toLowerCase();
-    final cleanExt = rawExt.isEmpty
-        ? (fallbackExtension.startsWith('.')
-            ? fallbackExtension
-            : '.$fallbackExtension')
-        : rawExt;
-
-    final safeFileName =
-        '${prefix}_${DateTime.now().microsecondsSinceEpoch}$cleanExt';
-    final destination = File(p.join(workspace.path, safeFileName));
-
-    try {
-      if (pickedFile.path != null && pickedFile.path!.isNotEmpty) {
-        final source = File(pickedFile.path!);
-        if (await source.exists() && await source.length() > 0) {
-          await source.copy(destination.path);
-          return await _verifyDestination(destination);
+    if(!MediaIntakePolicy.validComponent(prefix))throw const FormatException('Invalid media prefix');
+    if(pickedFile.size>MediaIntakePolicy.maxBytes)throw const FormatException('الحد الأقصى للملف 2 GiB.');
+    final workspace=await getWorkspaceDirectory(subFolder);
+    final dir=await workspace.createTemp('import-');
+    final part=File(p.join(dir.path,'media.part'));
+    try{
+      Stream<List<int>>? stream;
+      final path=pickedFile.path;
+      if(path!=null&&path.isNotEmpty){
+        final source=File(path);
+        if(await source.exists()&&await source.length()>0){
+          if(await source.length()>MediaIntakePolicy.maxBytes)throw const FormatException('الحد الأقصى 2 GiB.');
+          stream=source.openRead();
         }
       }
-
-      final Uint8List? bytes = pickedFile.bytes;
-      if (bytes != null && bytes.isNotEmpty) {
-        await destination.writeAsBytes(bytes, flush: true);
-        return await _verifyDestination(destination);
-      }
-
-      final Stream<List<int>>? stream = pickedFile.readStream;
-      if (stream != null) {
-        final sink = destination.openWrite();
-        try {
-          await for (final chunk in stream) {
-            sink.add(chunk);
-          }
-          await sink.flush();
-        } finally {
-          await sink.close();
+      final bytes=pickedFile.bytes;
+      stream??=bytes!=null&&bytes.isNotEmpty?Stream.value(bytes):pickedFile.readStream;
+      if(stream==null)throw const FormatException('لم يوفر النظام ملفًا قابلًا للقراءة.');
+      final writer=await part.open(mode:FileMode.write);
+      var total=0;
+      try{
+        await for(final chunk in stream){
+          total+=chunk.length;
+          if(total>MediaIntakePolicy.maxBytes)throw const FormatException('الحد الأقصى 2 GiB.');
+          await writer.writeFrom(chunk);
         }
-        return await _verifyDestination(destination);
-      }
-
-      throw Exception(
-        'لم يوفر النظام مسار الملف أو بياناته أو تدفق القراءة.',
-      );
-    } catch (e) {
-      if (await destination.exists()) {
-        await destination.delete();
-      }
-      rethrow;
-    }
-  }
-
-  static Future<File> _verifyDestination(File file) async {
-    if (!await file.exists() || await file.length() == 0) {
-      throw Exception('فشل نسخ الملف المستورد أو أن الملف الناتج فارغ.');
-    }
-    return file;
+        await writer.flush();
+      }finally{await writer.close();}
+      final ext=await MediaIntakePolicy.inspect(part,originalName:pickedFile.name,fallbackExtension:fallbackExtension);
+      return await part.rename(p.join(dir.path,'${prefix}_${DateTime.now().microsecondsSinceEpoch}.$ext'));
+    }catch(_){await dir.delete(recursive:true);rethrow;}
   }
 
   static Future<void> deleteFileSafely(String filePath) async {
     try {
       if (filePath.trim().isEmpty) return;
       final file = File(filePath);
-      if (await file.exists()) {
+      if (await isInsideAppWorkspace(filePath) && await file.exists()) {
         await file.delete();
       }
     } catch (_) {}

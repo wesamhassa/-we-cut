@@ -43,6 +43,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final info = await PackageInfo.fromPlatform();
       final request = await client.getUrl(Uri.parse('https://api.github.com/repos/wesamhassa/-we-cut/releases/latest'));
+      request.followRedirects=false;
       request.headers.set('Accept', 'application/vnd.github+json');
       final response = await request.close().timeout(const Duration(seconds: 20));
       if (response.statusCode == 404) {
@@ -75,7 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ));
     } catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر التحقق من التحديث: $e')));
+      if (!silent&&context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر التحقق من التحديث. تحقق من الاتصال وحاول مجددًا.')));
     } finally { client.close(force: true); _checking = false; }
   }
 

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/ffmpeg_service.dart';
+import '../services/media_import_service.dart';
 import 'audio_panel_screen.dart';
 import 'video_panel_screen.dart';
 import 'package:flutter/material.dart';
@@ -28,7 +29,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   Future<void> _pickMedia() async {
     try {
       final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['mp4','mov','mkv','webm','mp3','wav','m4a','aac','flac']);
-      if (mounted && result?.files.single.path != null) setState(() { _media = result!.files.single.path; _output = null; });
+      if(result==null||!mounted)return;
+      final media=await MediaImportService.importPickedFile(pickedFile:result.files.single,subFolder:'ai_media',prefix:'ai',fallbackExtension:'mp4');
+      if(mounted)setState((){_media=media.path;_output=null;});
     } catch (_) { if (mounted) setState(() => _answer = 'تعذر اختيار الملف'); }
   }
   Future<void> _executeEdit() async {
@@ -121,7 +124,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       setState(() => _answer = test ? 'الوضع المحلي جاهز ولا يحتاج إلى إنترنت أو مفتاح' : 'قالب نشر محلي (ليس نموذج ذكاء اصطناعي):\n\nالعنوان: $prompt\n\nالوصف: نقدم لكم محتوى حول $prompt. شاركونا آراءكم واستفساراتكم.\n\nالوسوم: #WE_CUT #محتوى\n\nخطة التحرير: راجع البداية والنهاية، اضبط الصوت، أضف الترجمة، ثم عاين الفيديو قبل التصدير.');
       return;
     }
-    if (key.isEmpty || model.isEmpty || prompt.isEmpty) {
+    if (key.isEmpty || key.length>4096 || key.contains(RegExp(r'[\r\n]')) || model.isEmpty || model.length>200 || prompt.isEmpty || prompt.length>20000) {
       setState(() => _answer = 'أدخل المفتاح والنموذج والأمر أولًا'); return;
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);

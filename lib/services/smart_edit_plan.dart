@@ -1,3 +1,4 @@
+import 'media_intake_policy.dart';
 import 'dart:math' as math;
 import 'layer_render_plan.dart';
 import 'motion_tracker.dart';
@@ -71,7 +72,7 @@ class SmartEditPlan {
     final preview=previewStartMs!=null;
     final size=preview?canvas.half():canvas;
     final w=size.width,h=size.height,d=_sec(durationMs);
-    final args=<String>['-y','-filter_complex_threads','1',if(preview)...['-ss',_sec(offset)],'-i',source];
+    final args=<String>['-y','-filter_complex_threads','1',if(preview)...['-ss',_sec(offset)],...MediaIntakePolicy.inputOptions,'-i',source];
     final filters=<String>[
       'setpts=PTS-STARTPTS','scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2',
       'pad=$w:$h:(ow-iw)/2:(oh-ih)/2','setsar=1','fps=30','format=yuv420p',
@@ -90,7 +91,7 @@ class SmartEditPlan {
       final key=keyScreen==KeyScreen.green?'0x00ff00':'0x0000ff';
       graph.add("[base]format=yuva420p,chromakey=$key:${_n(similarity)}:${_n(softness)}${despill?',format=rgba,despill=type=$screen:mix=0.5,format=yuva420p':''}[fg]");
       if(backdrop==SmartBackdrop.image){
-        args.addAll(['-loop','1','-framerate','30','-i',backgroundImage!]);
+        args.addAll(['-loop','1','-framerate','30',...MediaIntakePolicy.inputOptions,'-i',backgroundImage!]);
         graph.add('[1:v:0]scale=$w:$h:force_original_aspect_ratio=increase,crop=$w:$h,setsar=1,fps=30,format=yuv420p,trim=duration=$d[bg]');
       }else{
         final color=switch(backdrop){SmartBackdrop.dark=>'0x16202b',SmartBackdrop.white=>'white',SmartBackdrop.blue=>'0x0066bb',SmartBackdrop.image=>throw StateError('Invalid background')};

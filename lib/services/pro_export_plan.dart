@@ -1,3 +1,5 @@
+import 'media_intake_policy.dart';
+
 /// Immutable export options; independent of Flutter and native FFmpeg.
 class ProExportPlan {
   const ProExportPlan({
@@ -59,7 +61,7 @@ class ProExportPlan {
       throw const FormatException('Input and output must differ');
     }
     String sec(int ms) => (ms / 1000).toStringAsFixed(3);
-    final args = <String>['-y', if(encoderThreads!=null)...['-filter_threads','1','-threads','$encoderThreads'], if (selection) ...['-ss', sec(startMs)], '-i', input,
+    final args = <String>['-y', if(encoderThreads!=null)...['-filter_threads','1','-threads','$encoderThreads'], if (selection) ...['-ss', sec(startMs)], ...MediaIntakePolicy.inputOptions,'-i', input,
       if (selection) ...['-t', sec(durationMs)]];
     if (video) {
       // Bound the long edge without upscaling; ensure H.264-even dimensions.

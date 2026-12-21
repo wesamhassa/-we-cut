@@ -12,13 +12,30 @@ on:
         type: boolean
         default: false
         required: true
+      confirm_commit:
+        description: 'Exact approved commit SHA (required only for final APK)'
+        type: string
+        default: ''
+        required: false
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - name: Verify explicit final release approval
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true }}
+        env:
+          APPROVED_SHA: ${{ inputs.confirm_commit }}
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA" || { echo 'Final APK requires exact approved commit SHA'; exit 1; }
+
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -64,6 +81,9 @@ jobs:
               ET.SubElement(f, "data", {ns+"mimeType":mime})
           tree.write(p, encoding="utf-8", xml_declaration=True)
           PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
 
       - name: Remove generated placeholder test configuration
         run: |
@@ -202,6 +222,14 @@ jobs:
             dart run tests/render_performance_check.dart
           fi
 
+      - name: Check secure media input and HTTPS redirect policy
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            dart run tests/media_security_check.dart --smoke
+          else
+            dart run tests/media_security_check.dart
+          fi
+
       - name: Set up Python for real model inference
         uses: actions/setup-python@v5
         with:
@@ -216,8 +244,67 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
+      - name: Audit built APK compatibility and signing
+        env:
+          FINAL_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true }}
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$apk"
+          if [ "$FINAL_RELEASE" = "true" ]; then
+            python3 scripts/audit_android_apk.py "$apk" --strict
+          else
+            python3 scripts/audit_android_apk.py "$apk"
+          fi
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "$signer"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          test -n "$aapt"
+          "$aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
+          "$aapt" dump permissions "$apk"
+          xml="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
+          printf '%s\n' "$xml" | grep -E 'android:allowBackup.*0x0
+          printf '%s\n' "$signature"
+          if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
+            echo 'Final APK requires production signing; debug key is not accepted.'
+            exit 1
+          fi
+          echo "APK checked locally; nothing uploaded by this step."
+
       - name: Upload APK
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: we-cut-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+          printf '%s\n' "$xml" | grep -E 'android:usesCleartextTraffic.*0x0
+          printf '%s\n' "$signature"
+          if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
+            echo 'Final APK requires production signing; debug key is not accepted.'
+            exit 1
+          fi
+          echo "APK checked locally; nothing uploaded by this step."
+
+      - name: Upload APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: we-cut-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+          signature="$("$signer" verify --print-certs "$apk")"
+          printf '%s\n' "$signature"
+          if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
+            echo 'Final APK requires production signing; debug key is not accepted.'
+            exit 1
+          fi
+          echo "APK checked locally; nothing uploaded by this step."
+
+      - name: Upload APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
         uses: actions/upload-artifact@v4
         with:
           name: we-cut-release-apk

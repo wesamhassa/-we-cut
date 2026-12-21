@@ -1,3 +1,4 @@
+import 'media_intake_policy.dart';
 import 'dart:math' as math;
 import 'layer_render_plan.dart';
 
@@ -97,7 +98,7 @@ class PersonIsolationPlan {
     _validateBatch(part);
     // A trailing partial frame needs one mask, even if shorter than 1/fps.
     final d=_sec(part.durationMs);
-    return ['-y','-filter_threads','1','-threads','${quality.encoderThreads}','-ss',_sec(startMs+part.offsetMs),'-i',source,'-map','0:v:0','-an','-vf',
+    return ['-y','-filter_threads','1','-threads','${quality.encoderThreads}','-ss',_sec(startMs+part.offsetMs),...MediaIntakePolicy.inputOptions,'-i',source,'-map','0:v:0','-an','-vf',
       'setpts=PTS-STARTPTS,${_fit(maskCanvas)},tpad=stop_mode=clone:stop_duration=$d,fps=$maskFps,trim=duration=${(part.frames(maskFps)/maskFps).toStringAsFixed(6)},format=rgb24',
       '-frames:v','${part.frames(maskFps)}','-threads','1','-f','rawvideo',output];
   }
@@ -108,7 +109,7 @@ class PersonIsolationPlan {
     if(mask==output)throw const FormatException('Mask archive overwrites source');
     final m=maskCanvas;
     return ['-y','-f','rawvideo','-pixel_format','gray','-video_size','${m.width}x${m.height}',
-      '-framerate','$maskFps','-i',mask,'-map','0:v:0','-an','-frames:v','${batch.frames(maskFps)}',
+      '-framerate','$maskFps','-protocol_whitelist','file','-i',mask,'-map','0:v:0','-an','-frames:v','${batch.frames(maskFps)}',
       '-c:v','libx264','-crf','0','-preset','ultrafast','-pix_fmt','gray','-color_range','pc',
       '-threads','1','-f','matroska',output];
   }
@@ -123,8 +124,8 @@ class PersonIsolationPlan {
     if(mask==output)throw const FormatException('Mask and output must be different');
     final d=_sec(durationMs),w=outputCanvas.width,h=outputCanvas.height;
     final m=maskCanvas;
-    final args=<String>['-y','-filter_complex_threads','1','-threads','${quality.encoderThreads}','-ss',_sec(startMs),'-i',source,
-      if(compressed)...['-f','concat','-safe','1','-i',mask]else...['-f','rawvideo','-pixel_format','gray','-video_size','${m.width}x${m.height}','-framerate','$maskFps','-i',mask]];
+    final args=<String>['-y','-filter_complex_threads','1','-threads','${quality.encoderThreads}','-ss',_sec(startMs),...MediaIntakePolicy.inputOptions,'-i',source,
+      if(compressed)...['-f','concat','-safe','1','-protocol_whitelist','file','-i',mask]else...['-f','rawvideo','-pixel_format','gray','-video_size','${m.width}x${m.height}','-framerate','$maskFps','-protocol_whitelist','file','-i',mask]];
     final graph=<String>[
       '[0:v:0]setpts=PTS-STARTPTS,${_fit(outputCanvas)},fps=30,format=yuv420p,tpad=stop_mode=clone:stop_duration=$d,trim=duration=$d[base]',
       '[1:v:0]setpts=PTS-STARTPTS,scale=$w:$h:flags=bilinear${compressed?":in_range=full:out_range=full":""},format=gray,fps=30,tpad=stop_mode=clone:stop_duration=$d,trim=duration=$d[mask]',
@@ -136,7 +137,7 @@ class PersonIsolationPlan {
     }else{
       graph.add('[base]null[fg0]');
       if(background==PersonBackground.image){
-        args.addAll(['-loop','1','-framerate','30','-i',backgroundImage!]);
+        args.addAll(['-loop','1','-framerate','30',...MediaIntakePolicy.inputOptions,'-i',backgroundImage!]);
         graph.add('[2:v:0]scale=$w:$h:force_original_aspect_ratio=increase,crop=$w:$h,setsar=1,fps=30,format=yuv420p,trim=duration=$d[bg]');
       }else{
         final bg=background==PersonBackground.white?'white':'0x16202b';

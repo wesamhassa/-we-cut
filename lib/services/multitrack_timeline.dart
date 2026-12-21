@@ -1,3 +1,4 @@
+import 'media_intake_policy.dart';
 import 'dart:math' as math;
 import 'dart:convert';
 import 'layer_render_plan.dart';
@@ -269,7 +270,7 @@ class TimelineProxyRequest {
     validate();
     if(encoderThreads<1||encoderThreads>2)throw const FormatException('Invalid thread budget');
     if(output.isEmpty||output==file)throw const FormatException('Invalid proxy output');
-    return ['-y','-filter_threads','1','-threads','1','-ss',timelineSeconds(sourceStart),'-t',timelineSeconds(frames+2),'-i',file,
+    return ['-y','-filter_threads','1','-threads','1','-ss',timelineSeconds(sourceStart),'-t',timelineSeconds(frames+2),...MediaIntakePolicy.inputOptions,'-i',file,
       '-map','0:v:0','-an','-sn','-dn','-vf',
       "setpts=PTS-STARTPTS,fps=30:start_time=0,scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(frames)},trim=end_frame=$frames,settb=1/30,setpts=N,fps=30",
       '-frames:v','$frames','-c:v','libx264','-preset','ultrafast','-crf','27','-g','30','-keyint_min','30','-sc_threshold','0',
@@ -395,7 +396,7 @@ class TimelineRenderPlan {
     var index=0;
     int add(TimelineClip clip,int offset,int count){
       final i=index++;
-      args.addAll(['-threads','1','-ss',timelineSeconds(clip.inFrame+offset),'-t',timelineSeconds(count+2),'-i',clip.file]);
+      args.addAll(['-threads','1','-ss',timelineSeconds(clip.inFrame+offset),'-t',timelineSeconds(count+2),...MediaIntakePolicy.inputOptions,'-i',clip.file]);
       return i;
     }
     final mix=_buildAudioGraph(filters,add);
@@ -421,14 +422,14 @@ class TimelineRenderPlan {
       final key=jsonEncode([c.id,offset,count]);
       final old=originalInputs[key];if(old!=null)return old;
       final i=input++;
-      args.addAll(['-threads','1','-ss',timelineSeconds(c.inFrame+offset),'-t',timelineSeconds(count+2),'-i',c.file]);
+      args.addAll(['-threads','1','-ss',timelineSeconds(c.inFrame+offset),'-t',timelineSeconds(count+2),...MediaIntakePolicy.inputOptions,'-i',c.file]);
       originalInputs[key]=i;return i;
     }
     int addVisual(TimelineClip c,int offset,int count){
       final path=preview?proxies[_request(c,offset,count).key]:null;
       if(path==null)return addInput(c,offset,count);
       final i=input++;
-      args.addAll(['-threads','1','-i',path]);
+      args.addAll(['-threads','1',...MediaIntakePolicy.inputOptions,'-i',path]);
       return i;
     }
     // A preview beginning/ending inside a transition must render the whole
@@ -503,7 +504,7 @@ class TimelineRenderPlan {
     for(final title in visibleTitles){
       final a=math.max(title.startFrame,start),b=math.min(title.endFrame,start+frames),count=b-a;
       final i=input++;
-      args.addAll(['-threads','1','-loop','1','-framerate','30','-t',timelineSeconds(count+1),'-i',titleImages[title.id]!]);
+      args.addAll(['-threads','1','-loop','1','-framerate','30','-t',timelineSeconds(count+1),...MediaIntakePolicy.inputOptions,'-i',titleImages[title.id]!]);
       animatedLayer(i:i,offset:a-start,elapsed:a-title.startFrame,count:count,length:title.length,motion:title.motion,
         opacity:title.opacity,prefix:'setpts=PTS-STARTPTS,fps=30:start_time=0',extra:'');
     }

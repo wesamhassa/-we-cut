@@ -109,10 +109,16 @@ class ExportDestinationService {
     final docs = await getApplicationDocumentsDirectory();
     final directory = Directory(p.join(docs.path, 'WE_CUT', 'exports'));
     await directory.create(recursive: true);
-    final destination = File(p.join(directory.path, p.basename(source.path)));
-    if (!p.equals(source.path, destination.path)) await source.copy(destination.path);
-    if (!await destination.exists() || await destination.length() == 0) {
-      throw Exception('تعذر حفظ الملف الناتج في مجلد WE CUT.');
+    if(!await source.exists()||await source.length()==0)throw const FormatException('الملف الناتج غير متاح.');
+    var destination=source;
+    if(!p.isWithin(directory.path,source.path)){
+      final unique=await directory.createTemp('saved-');
+      final part=File(p.join(unique.path,'copy.part'));
+      try{
+        await source.copy(part.path);
+        if(await part.length()!=await source.length())throw const FormatException('تعذر نسخ الناتج كاملًا.');
+        destination=await part.rename(p.join(unique.path,p.basename(source.path)));
+      }catch(_){await unique.delete(recursive:true);rethrow;}
     }
     return 'مجلد WE CUT: ${destination.path}';
   }

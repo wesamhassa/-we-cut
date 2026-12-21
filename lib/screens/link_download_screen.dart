@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'video_panel_screen.dart';
 import 'audio_panel_screen.dart';
 import '../services/ffmpeg_service.dart';
+import '../services/media_intake_policy.dart';
 
 class LinkDownloadScreen extends StatefulWidget {
   const LinkDownloadScreen({super.key});
@@ -28,10 +29,26 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     _url.dispose();
     super.dispose();
   }
+  Future<HttpClientResponse> _open(HttpClient client,Uri uri,{bool pinterestMedia=false})async{
+    var target=SecureMediaUrl.validate(uri);
+    for(var redirects=0;;redirects++){
+      if(_cancelled)throw const HttpException('تم الإلغاء');
+      final request=await client.getUrl(target);
+      request.followRedirects=false;
+      request.headers.set(HttpHeaders.acceptHeader,'text/html,video/*,*/*');
+      request.headers.set(HttpHeaders.acceptEncodingHeader,'identity');
+      if(pinterestMedia)request.headers.set(HttpHeaders.refererHeader,'https://www.pinterest.com/');
+      final response=await request.close().timeout(const Duration(seconds:30));
+      if(!SecureMediaUrl.isRedirect(response.statusCode))return response;
+      final location=response.headers.value(HttpHeaders.locationHeader);
+      await response.listen((_){}).cancel();
+      target=SecureMediaUrl.redirect(target,location,redirects);
+    }
+  }
   Future<void> _download() async {
     if (_busy) return;
     final uri = Uri.tryParse(_url.text.trim());
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+    try{SecureMediaUrl.validate(uri);}catch(_) {
       setState(() => _message = 'أدخل رابط HTTPS للفيديو');
       return;
     }
@@ -40,11 +57,8 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     File? partial;
     IOSink? sink;
     try {
-      final request = await client.getUrl(uri);
-      request.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36');
-      request.headers.set(HttpHeaders.acceptHeader, 'text/html,video/*,*/*');
-      var response = await request.close().timeout(const Duration(seconds: 30));
-      final host = uri.host.toLowerCase();
+      var response=await _open(client,uri!);
+      final host=uri!.host.toLowerCase();
       if ((host == 'pin.it' || host == 'pinterest.com' || host.endsWith('.pinterest.com')) &&
           response.statusCode == 200 && (response.headers.contentType?.mimeType == 'text/html' || response.headers.contentType?.mimeType == 'application/xhtml+xml')) {
         final bytes = <int>[];
@@ -70,9 +84,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
           }
         }
         if (media == null) throw const FormatException('لم يُعثر على فيديو عام قابل للتنزيل في صفحة Pinterest');
-        final mediaRequest = await client.getUrl(media);
-        mediaRequest.headers.set(HttpHeaders.refererHeader, 'https://www.pinterest.com/');
-        response = await mediaRequest.close().timeout(const Duration(seconds: 30));
+        response=await _open(client,media,pinterestMedia:true);
       }
       if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
       const extensions = {'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/x-matroska':'mkv','video/x-msvideo':'avi','video/3gpp':'3gp'};
@@ -97,7 +109,9 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
       await sink.close();
       sink = null;
       if (_cancelled || received == 0 || (total > 0 && total != received)) throw const HttpException('التحميل غير مكتمل');
-      final saved = await partial.rename(target.path);
+      final checkedExt=await MediaIntakePolicy.inspect(partial,originalName:target.path,fallbackExtension:ext);
+      if(!extensions.values.contains(checkedExt))throw const FormatException('الرد ليس حاوية فيديو مدعومة.');
+      final saved = await partial.rename(target.path.substring(0,target.path.lastIndexOf('.')+1)+checkedExt);
       partial = null;
       if (mounted) setState(() { _file = saved; _message = 'تم التحميل'; });
     } catch (e) {
