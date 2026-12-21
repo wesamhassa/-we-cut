@@ -1,4 +1,5 @@
 import 'time_range_dialog.dart';
+import 'effects_studio_screen.dart';
 import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
@@ -659,6 +660,17 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     );
   }
 
+  Future<void> _openEffectsStudio() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      EffectsStudioScreen(source: source, selection: _trimRange)));
+    if (!mounted || result == null) return;
+    await _runVideoOperation(() async => result, 'تطبيق مكتبة المؤثرات');
+  }
+
   Future<void> _openProfessionalExport() async {
     final source = _importedVideoFile;
     if (source == null || _isProcessing || _isImporting) return;
@@ -1075,6 +1087,14 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               _buildVideoPreviewPanel(),
               _buildTrimPanel(),
               _buildSubtitlePanel(),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: OutlinedButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openEffectsStudio,
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('مكتبة المؤثرات البصرية'),
+                ),
+              ),
               if (_importedVideoFile != null) Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: FilledButton.icon(

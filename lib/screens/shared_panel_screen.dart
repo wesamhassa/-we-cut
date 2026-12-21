@@ -1,4 +1,5 @@
 import 'time_range_dialog.dart';
+import 'effects_studio_screen.dart';
 import 'timeline_editor_screen.dart';
 import 'professional_export_screen.dart';
 import 'dart:async';
@@ -490,6 +491,15 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
     }
   }
 
+  Future<void> _openTransitionStudio() async {
+    if (_isImporting || _isProcessing || _videosToMerge.length < 2) return;
+    final sources = List<File>.unmodifiable(_videosToMerge);
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      TransitionStudioScreen(sources: sources)));
+    if (!mounted || result == null) return;
+    await _runSharedOperation(() async => result, 'دمج المقاطع بالانتقالات');
+  }
+
   Future<void> _runSharedOperation(
     Future<File> Function() action,
     String title,
@@ -838,6 +848,12 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
                         );
                       }),
                       if (_videosToMerge.length >= 2)
+                        OutlinedButton.icon(
+                          onPressed: _isProcessing || _isImporting ? null : _openTransitionStudio,
+                          icon: const Icon(Icons.animation),
+                          label: const Text('الانتقالات الاحترافية بين المقاطع'),
+                        ),
+                      if (_videosToMerge.length >= 2)
                         ElevatedButton.icon(
                           onPressed: _isProcessing
                               ? null
@@ -1049,6 +1065,17 @@ class _SharedPanelScreenState extends State<SharedPanelScreen>
                 ),
               ],
               if (_exportedFile != null) ...[
+                OutlinedButton.icon(
+                  onPressed: _isProcessing ? null : () async {
+                    final source = _exportedFile!;
+                    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+                      EffectsStudioScreen(source: source)));
+                    if (!mounted || result == null) return;
+                    await _runSharedOperation(() async => result, 'تطبيق مؤثرات على الناتج');
+                  },
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('مؤثرات على نتيجة الدمج'),
+                ),
                 OutlinedButton.icon(
                   onPressed: _isProcessing ? null : () => Navigator.push<void>(
                     context, MaterialPageRoute(builder: (_) =>

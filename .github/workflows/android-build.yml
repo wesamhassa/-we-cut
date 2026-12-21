@@ -115,6 +115,15 @@ jobs:
       - name: Check two-track preview timing and synchronization
         run: dart run tests/timeline_preview_check.dart
 
+      - name: Check effect library and transition rendering
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/effects_check.dart --smoke
+          else
+            echo 'Desktop FFmpeg unavailable; running effect plan checks only.'
+            dart run tests/effects_check.dart
+          fi
+
       - name: Build release APK
         run: flutter build apk --release
 

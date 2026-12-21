@@ -1,0 +1,101 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'effects_plan.dart';
+import 'pro_export_service.dart';
+
+/// Optional capability probe. Null means this native build did not report its
+/// filters; actual execution still validates the outcome and reports errors.
+class EffectsCapabilities {
+  static Future<Set<String>?>? _cached;
+  static Future<Set<String>?> filters() => _cached ??= _read();
+  static Future<Set<String>?> _read() async {
+    try {
+      final session = await FFmpegKit.executeWithArguments(['-hide_banner','-filters']);
+      if (!ReturnCode.isSuccess(await session.getReturnCode())) return null;
+      final log = await session.getLogsAsString() ?? '';
+      final found = RegExp(r'^\s*[TSC.]{3}\s+(\w+)\s+', multiLine:true)
+          .allMatches(log).map((m)=>m.group(1)!).toSet();
+      return found.isEmpty ? null : found;
+    } catch (_) { return null; }
+  }
+}
+
+/// One renderer per operation; only the renderer's own session is cancelled.
+class EffectsRenderJob {
+  int? _sessionId;
+  bool _cancelled=false, _started=false, _finished=false;
+
+  Future<void> cancel() async {
+    if (_finished) return;
+    _cancelled=true;
+    final id=_sessionId;
+    if(id!=null) await FFmpegKit.cancel(id);
+  }
+
+  Future<File> effects(VideoEffectPlan plan, void Function(double) progress) {
+    plan.validate();
+    return _render(plan.arguments,plan.durationMs,plan.previewStartMs!=null,progress);
+  }
+
+  Future<File> transitions(TransitionPlan plan, {required bool preview, required void Function(double) progress}) {
+    plan.validate();
+    return _render(plan.arguments,plan.durationMs,preview,progress, expectAudio:true, checkDuration:true);
+  }
+
+  Future<File> _render(List<String> Function(String) arguments,int durationMs,bool preview,
+      void Function(double) progress,{bool expectAudio=false,bool checkDuration=false}) async {
+    if(_started) throw StateError('Renderer already used');
+    _started=true;
+    File? output;
+    try {
+      if(_cancelled) throw const ProExportCancelled();
+      final docs=await getApplicationDocumentsDirectory();
+      final dir=Directory(p.join(docs.path,'WE_CUT',preview?'preview':'exports'));
+      await dir.create(recursive:true);
+      if(_cancelled) throw const ProExportCancelled();
+      output=File(p.join(dir.path,'${preview?"fx_preview":"fx_render"}_${DateTime.now().microsecondsSinceEpoch}.mp4'));
+      final completed=Completer<FFmpegSession>();
+      var last=0.0;
+      final session=await FFmpegKit.executeWithArgumentsAsync(arguments(output.path),
+        (session){if(!completed.isCompleted) completed.complete(session);},null,(stats){
+          if(_cancelled||_finished) return;
+          final fraction=(stats.getTime()/durationMs).clamp(0.0,0.99).toDouble();
+          if(fraction>last){last=fraction;progress(fraction);}
+        });
+      _sessionId=session.getSessionId();
+      if(_cancelled&&!completed.isCompleted){
+        try{await FFmpegKit.cancel(_sessionId!);}catch(_){}
+      }
+      final done=await completed.future;
+      _sessionId=null;
+      final code=await done.getReturnCode();
+      if(_cancelled||ReturnCode.isCancel(code)) throw const ProExportCancelled();
+      if(!ReturnCode.isSuccess(code)){
+        final log=await done.getLogsAsString()??'';
+        throw Exception('تعذر معالجة المؤثر: ${log.length>600?log.substring(log.length-600):log}');
+      }
+      final result=await ProExportMedia.probe(output);
+      if(!result.hasVideo||(expectAudio&&!result.hasAudio)||
+          (checkDuration&&(result.durationMs-durationMs).abs()>250)){
+        throw Exception('الملف الناتج غير صالح أو مدته لا تطابق المشروع.');
+      }
+      if(_cancelled) throw const ProExportCancelled();
+      _finished=true;
+      progress(1);
+      return output;
+    }catch(_){
+      if(output!=null){try{if(await output.exists())await output.delete();}catch(_){}}
+      rethrow;
+    }finally{
+      _finished=true;
+      _sessionId=null;
+    }
+  }
+}
