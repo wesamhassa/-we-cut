@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../services/ffmpeg_service.dart';
 import '../services/media_import_service.dart';
+import '../services/merge_project_store.dart';
 import '../services/export_destination_service.dart';
 
 class SharedPanelScreen extends StatefulWidget {
@@ -21,10 +22,275 @@ class SharedPanelScreen extends StatefulWidget {
   State<SharedPanelScreen> createState() => _SharedPanelScreenState();
 }
 
-class _SharedPanelScreenState extends State<SharedPanelScreen> {
-  final TextEditingController _textController = TextEditingController(
-    text: '﴿ أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ ﴾',
+class _SharedPanelScreenState extends State<SharedPanelScreen>
+    with WidgetsBindingObserver {
+  static const _defaultText = '﴿ أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ ﴾';
+  final TextEditingController _textController = TextEditingController(text: _defaultText);
+  MergeProjectStore? _projectStore;
+  Timer? _draftTimer;
+  bool _projectLoading = true;
+  bool _draftAvailable = false;
+  bool _draftDirty = false;
+  bool _disposing = false;
+  int _draftRevision = 0;
+  String _draftStatus = 'جاري استعادة المشروع…';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_initializeProjects());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
+      unawaited(_flushDraft());
+    }
+  }
+
+  Future<void> _initializeProjects() async {
+    try {
+      final directory = await _getWorkspace('merge_projects');
+      final store = MergeProjectStore(directory);
+      if (!mounted) return;
+      _projectStore = store;
+      final draft = await store.loadDraft();
+      if (!mounted) return;
+      if (draft != null) {
+        final missing = await _applyProject(draft);
+        if (!mounted) return;
+        setState(() => _draftStatus = missing == 0
+            ? 'تمت استعادة آخر جلسة تحرير'
+            : 'تمت استعادة الجلسة؛ $missing ملف غير متاح. أعد استيراده.');
+      } else {
+        setState(() => _draftStatus = 'الحفظ التلقائي جاهز');
+      }
+      _draftAvailable = true;
+    } catch (_) {
+      if (!mounted) return;
+      // Never silently replace a corrupt/unreadable prior draft.
+      _projectStore ??= await _tryProjectStore();
+      if (!mounted) return;
+      setState(() => _draftStatus = 'تعذرت استعادة المسودة. احفظ نسخة باسم أو ابدأ مشروعًا جديدًا.');
+    } finally {
+      if (mounted) setState(() => _projectLoading = false);
+    }
+  }
+
+  Future<MergeProjectStore?> _tryProjectStore() async {
+    try { return MergeProjectStore(await _getWorkspace('merge_projects')); }
+    catch (_) { return null; }
+  }
+
+  MergeProject _snapshot(String name) => MergeProject(
+    name: name, updatedAt: DateTime.now(), data: {
+      'videos': _videosToMerge.map((f) => f.path).toList(),
+      'baseVideo': _baseVideoFile?.path, 'audioTrack': _audioTrackFile?.path,
+      'baseName': _baseVideoName, 'audioName': _audioTrackName,
+      'videoRange': _videoRange == null ? null : [_videoRange!.start, _videoRange!.end],
+      'audioRange': _audioRange == null ? null : [_audioRange!.start, _audioRange!.end],
+      'audioVolume': _audioVolume, 'originalVolume': _originalVideoVolume,
+      'keepOriginal': _keepOriginalVideoAudio, 'text': _textController.text,
+    },
   );
+
+  Future<int> _applyProject(MergeProject project) async {
+    final data = project.data;
+    var missing = 0;
+    Future<File?> available(Object? path) async {
+      if (path == null) return null;
+      try {
+        final f = File(path as String);
+        if (await MediaImportService.isInsideAppWorkspace(f.path) &&
+            await f.exists() && await f.length() > 0) return f;
+      } catch (_) {}
+      missing++;
+      return null;
+    }
+    final videos = <File>[];
+    for (final path in data['videos'] as List) {
+      final f = await available(path);
+      if (f != null) videos.add(f);
+    }
+    final video = await available(data['baseVideo']);
+    final audio = await available(data['audioTrack']);
+    RangeValues? range(String key) {
+      final value = data[key] as List?;
+      return value == null ? null : RangeValues(
+        (value[0] as num).toDouble(), (value[1] as num).toDouble());
+    }
+    if (!mounted) return missing;
+    setState(() {
+      _videosToMerge..clear()..addAll(videos);
+      _baseVideoFile = video;
+      _audioTrackFile = audio;
+      _baseVideoName = video == null ? '' : data['baseName'] as String;
+      _audioTrackName = audio == null ? '' : data['audioName'] as String;
+      _videoRange = video == null ? null : range('videoRange');
+      _audioRange = audio == null ? null : range('audioRange');
+      _audioVolume = (data['audioVolume'] as num).toDouble();
+      _originalVideoVolume = (data['originalVolume'] as num).toDouble();
+      _keepOriginalVideoAudio = data['keepOriginal'] as bool;
+      _textController.text = data['text'] as String;
+      _exportedFile = null;
+      _statusMessage = '';
+      _isError = false;
+    });
+    return missing;
+  }
+
+  void _projectChange(VoidCallback change) {
+    setState(change);
+    _scheduleDraft();
+  }
+
+  void _scheduleDraft() {
+    if (!_draftAvailable || _disposing) return;
+    _draftDirty = true;
+    _draftRevision++;
+    _draftTimer?.cancel();
+    if (_draftStatus != 'تعديلات قيد الحفظ…') {
+      setState(() => _draftStatus = 'تعديلات قيد الحفظ…');
+    }
+    _draftTimer = Timer(const Duration(milliseconds: 500), () => unawaited(_flushDraft()));
+  }
+
+  Future<bool> _flushDraft({bool notify = true}) async {
+    _draftTimer?.cancel();
+    if (!_draftAvailable || !_draftDirty || _projectStore == null) return !_draftDirty;
+    final revision = _draftRevision;
+    _draftDirty = false;
+    try {
+      await _projectStore!.saveDraft(_snapshot('مسودة تلقائية'));
+      if (notify && mounted && !_disposing && revision == _draftRevision) {
+        setState(() => _draftStatus = 'تم الحفظ التلقائي');
+      }
+      return true;
+    } catch (_) {
+      if (revision == _draftRevision) {
+        _draftDirty = true;
+        if (notify && mounted && !_disposing) {
+          setState(() => _draftStatus = 'تعذر الحفظ التلقائي؛ احفظ نسخة باسم أو حاول مجددًا.');
+        }
+      }
+      return false;
+    }
+  }
+
+  Future<bool> _confirmReplace() async {
+    return await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('تغيير جلسة التحرير'),
+      content: const Text('سيتم استبدال المسودة الحالية. يمكنك إلغاء العملية وحفظ نسخة باسم أولًا. لن تُحذف الوسائط أو المشاريع المحفوظة.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('متابعة')),
+      ],
+    )) == true;
+  }
+
+  Future<void> _saveNamedProject() async {
+    final store = _projectStore ?? await _tryProjectStore();
+    if (!mounted || store == null) return;
+    final name = await showDialog<String>(context: context, builder: (ctx) {
+      var input = '';
+      return AlertDialog(
+        title: const Text('حفظ نسخة من المشروع'),
+        content: TextField(autofocus: true, maxLength: 100,
+          onChanged: (value) => input = value,
+          decoration: const InputDecoration(labelText: 'اسم المشروع')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(onPressed: () {
+            if (input.trim().isNotEmpty) Navigator.pop(ctx, input.trim());
+          }, child: const Text('حفظ')),
+        ],
+      );
+    });
+    if (!mounted || name == null) return;
+    setState(() => _projectLoading = true);
+    try {
+      await store.saveCopy(_snapshot(name));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم حفظ المشروع: $name')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر حفظ نسخة المشروع. تحقق من مساحة التخزين.')));
+    } finally {
+      if (mounted) setState(() => _projectLoading = false);
+    }
+  }
+
+  Future<void> _openSavedProjects() async {
+    final store = _projectStore ?? await _tryProjectStore();
+    if (!mounted || store == null) return;
+    setState(() => _projectLoading = true);
+    try {
+      final listing = await store.list();
+      if (!mounted) return;
+      final selected = await showDialog<MergeProject>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('مشروعات محفوظة'),
+        content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (listing.unreadable > 0) Text('تعذرت قراءة ${listing.unreadable} نسخة؛ لم تُحذف.'),
+            if (listing.projects.isEmpty) const Text('لا توجد مشروعات محفوظة بعد.'),
+            for (final item in listing.projects)
+              ListTile(
+                leading: const Icon(Icons.folder_open_outlined),
+                title: Text(item.name),
+                subtitle: Text(item.updatedAt.toLocal().toString().split('.').first),
+                onTap: () => Navigator.pop(ctx, item),
+              ),
+          ],
+        ))),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+      ));
+      if (!mounted || selected == null || !await _confirmReplace() || !mounted) return;
+      await _flushDraft();
+      if (!mounted) return;
+      final missing = await _applyProject(selected);
+      if (!mounted) return;
+      _projectStore = store;
+      _draftAvailable = true;
+      _scheduleDraft();
+      await _flushDraft();
+      if (mounted && missing > 0) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$missing ملف غير متاح؛ أعد استيراده. النسخة المحفوظة الأصلية باقية.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر فتح المشروع المحفوظ.')));
+    } finally {
+      if (mounted) setState(() => _projectLoading = false);
+    }
+  }
+
+  Future<void> _newProject() async {
+    if (!await _confirmReplace() || !mounted) return;
+    setState(() => _projectLoading = true);
+    try {
+      final store = _projectStore ?? await _tryProjectStore();
+      if (!mounted || store == null) return;
+      await _flushDraft();
+      if (!mounted) return;
+      _projectStore = store;
+      _draftAvailable = true;
+      _projectChange(() {
+        _videosToMerge.clear();
+        _baseVideoFile = null; _audioTrackFile = null; _exportedFile = null;
+        _baseVideoName = ''; _audioTrackName = '';
+        _videoRange = null; _audioRange = null;
+        _audioVolume = 1.0; _originalVideoVolume = 0.25;
+        _keepOriginalVideoAudio = false;
+        _textController.text = _defaultText;
+        _statusMessage = ''; _isError = false;
+      });
+      await _flushDraft();
+    } finally {
+      if (mounted) setState(() => _projectLoading = false);
+    }
+  }
 
   final List<File> _videosToMerge = [];
   File? _baseVideoFile;
@@ -47,6 +313,10 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _disposing = true;
+    _draftTimer?.cancel();
+    unawaited(_flushDraft(notify: false));
     _textController.dispose();
     super.dispose();
   }
@@ -105,7 +375,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
       }
 
       if (!mounted) return;
-      setState(() {
+      _projectChange(() {
         _videosToMerge.addAll(copiedList);
         _statusMessage = 'تمت إضافة ${copiedList.length} مقطع فيديو للدمج.';
         _isError = false;
@@ -150,7 +420,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
       );
 
       if (!mounted) return;
-      setState(() {
+      _projectChange(() {
         _baseVideoFile = safeFile;
         _videoRange = null;
         _baseVideoName = picked.name;
@@ -198,7 +468,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
       );
 
       if (!mounted) return;
-      setState(() {
+      _projectChange(() {
         _audioTrackFile = safeFile;
         _audioRange = null;
         _audioTrackName = picked.name;
@@ -323,7 +593,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
       final max = duration?.inMilliseconds.toDouble() ?? 0.0;
       if (max <= 0) throw Exception('تعذر تحديد مدة الملف');
       final range = await editTimeRange(context, (video ? _videoRange : _audioRange) ?? RangeValues(0, max), max);
-      if (mounted && range != null) setState(() { if (video) { _videoRange = range; } else { _audioRange = range; } });
+      if (mounted && range != null) _projectChange(() { if (video) { _videoRange = range; } else { _audioRange = range; } });
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تحديد التوقيت: $e')));
     } finally {
@@ -457,7 +727,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
         }),
       );
       if (mounted && accepted == true) {
-        setState(() {
+        _projectChange(() {
           _videoRange = vr.start == 0 && vr.end == vd ? null : vr;
           _audioRange = ar.start == 0 && ar.end == ad ? null : ar;
         });
@@ -556,6 +826,21 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
         actions: [
+          PopupMenuButton<String>(
+            tooltip: 'إدارة المشروع',
+            enabled: !_projectLoading && !_isImporting && !_isProcessing,
+            icon: const Icon(Icons.folder_outlined),
+            onSelected: (action) {
+              if (action == 'new') { unawaited(_newProject()); }
+              if (action == 'save') { unawaited(_saveNamedProject()); }
+              if (action == 'open') { unawaited(_openSavedProjects()); }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'new', child: Text('مشروع جديد')),
+              PopupMenuItem(value: 'save', child: Text('حفظ نسخة باسم')),
+              PopupMenuItem(value: 'open', child: Text('فتح مشروع محفوظ')),
+            ],
+          ),
           IconButton(
             tooltip: 'تغيير وجهة الحفظ',
             onPressed: () => ExportDestinationService.chooseDestination(context),
@@ -564,11 +849,24 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
         ],
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: _projectLoading ? const Center(child: CircularProgressIndicator()) : SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(children: [
+                  const Icon(Icons.save_outlined, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(_draftStatus, style: Theme.of(context).textTheme.bodySmall)),
+                  if (_draftDirty) IconButton(
+                    tooltip: 'إعادة محاولة الحفظ',
+                    icon: const Icon(Icons.sync),
+                    onPressed: () => unawaited(_flushDraft()),
+                  ),
+                ]),
+              ),
               _sectionCard(
                 title: '1. دمج مقاطع فيديو متعددة',
                 icon: Icons.video_collection_rounded,
@@ -617,7 +915,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                             onPressed: _isProcessing
                                 ? null
                                 : () {
-                                    setState(() {
+                                    _projectChange(() {
                                       _videosToMerge.removeAt(index);
                                     });
                                   },
@@ -692,7 +990,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                     ),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _baseVideoFile == null) ? null : () => _editMergeRange(true), icon: const Icon(Icons.timer), label: Text('توقيت الفيديو: ${_rangeLabel(_videoRange)}')),
                     OutlinedButton.icon(onPressed: (_isProcessing || _isImporting || _audioTrackFile == null) ? null : () => _editMergeRange(false), icon: const Icon(Icons.timer), label: Text('توقيت الصوت: ${_rangeLabel(_audioRange)}')),
-                    TextButton(onPressed: (_isProcessing || _isImporting) ? null : () => setState(() { _videoRange = null; _audioRange = null; }), child: const Text('استخدام الملفات كاملة')),
+                    TextButton(onPressed: (_isProcessing || _isImporting) ? null : () => _projectChange(() { _videoRange = null; _audioRange = null; }), child: const Text('استخدام الملفات كاملة')),
                     if (_baseVideoFile != null && _audioTrackFile != null) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -706,7 +1004,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                         activeColor: accentColor,
                         onChanged: _isProcessing
                             ? null
-                            : (v) => setState(() => _audioVolume = v),
+                            : (v) => _projectChange(() => _audioVolume = v),
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
@@ -719,7 +1017,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                         onChanged: _isProcessing
                             ? null
                             : (val) =>
-                                setState(() => _keepOriginalVideoAudio = val),
+                                _projectChange(() => _keepOriginalVideoAudio = val),
                       ),
                       if (_keepOriginalVideoAudio) ...[
                         Text(
@@ -733,7 +1031,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                           activeColor: accentColor,
                           onChanged: _isProcessing
                               ? null
-                              : (v) => setState(() => _originalVideoVolume = v),
+                              : (v) => _projectChange(() => _originalVideoVolume = v),
                         ),
                       ],
 
@@ -764,6 +1062,7 @@ class _SharedPanelScreenState extends State<SharedPanelScreen> {
                   children: [
                     TextField(
                       controller: _textController,
+                      onChanged: (_) => _scheduleDraft(),
                       maxLines: 2,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
