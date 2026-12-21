@@ -1,12 +1,16 @@
 """No phone required. These checks never invoke ADB, Flutter or Gradle."""
 from copy import deepcopy
+import hashlib
 from pathlib import Path
+import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from phone_4k import MAIN, Usb, exercise, prepare_gradle, verify, verify_badging
+from phone_4k import INPUT, MAIN, Usb, exercise, prepare_gradle, verify, verify_badging
 
 PACKAGE=MAIN+".qa012345abcdef"
 BADGING=f"package: name='{PACKAGE}' versionCode='3'\napplication-debuggable\nlaunchable-activity: name='{MAIN}.MainActivity'"
@@ -96,6 +100,71 @@ class UsbTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Transfer"):
             exercise(usb,"unused",PACKAGE,None,None,300,True)
         usb.run.assert_called_with("uninstall",PACKAGE,timeout=120)
+
+    def test_binary_transfer_and_fail_closed_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fixtures=Path(temp)
+            manifest={"fixtures":[]}
+            for height in (1080,2160):
+                data=bytes(range(256))*height  # CR/LF, NUL, 0x1a and all other byte values
+                (fixtures/f"source_{height}.mp4").write_bytes(data)
+                manifest["fixtures"].append(dict(height=height,sha256=hashlib.sha256(data).hexdigest()))
+            for corrupt in (None,"staging","app-private"):
+                with self.subTest(corrupt=corrupt):
+                    usb=Usb("unused")
+                    directories=set()
+                    staged_files={}
+                    private_files={}
+                    def run(*args,**kwargs):
+                        if args==("shell","run-as",PACKAGE,"mkdir","-p",INPUT):
+                            return ""
+                        if args[:2]==("shell","mkdir"):
+                            assert re.fullmatch(r"/data/local/tmp/wecut-qa-[0-9a-f]{24}",args[2])
+                            assert args[2] not in directories
+                            directories.add(args[2])
+                        elif args[0]=="push":
+                            assert args[2].rsplit("/",1)[0] in directories
+                            data=Path(args[1]).read_bytes()
+                            staged_files[args[2]]=data+(b"corrupt" if corrupt=="staging" else b"")
+                        elif args[:2]==("exec-out","sha256sum"):
+                            return hashlib.sha256(staged_files[args[2]]).hexdigest()+"  "+args[2]
+                        elif args[:2]==("shell","-T"):
+                            assert kwargs["stdin"]==subprocess.DEVNULL
+                            match=re.fullmatch(r"cat (/data/local/tmp/wecut-qa-[0-9a-f]{24}/payload.bin) \| run-as "
+                                                 +re.escape(PACKAGE)+r" sh -c 'cat > ("+INPUT+r"/source_(?:1080|2160)\.mp4)'",args[2])
+                            assert match
+                            private_files[match[2]]=staged_files[match[1]]+(b"corrupt" if corrupt=="app-private" else b"")
+                        elif args[:4]==("exec-out","run-as",PACKAGE,"sha256sum"):
+                            return hashlib.sha256(private_files[args[4]]).hexdigest()+"  "+args[4]
+                        elif args[:3]==("shell","rm","-f"):
+                            staged_files.pop(args[3],None)
+                        elif args[:2]==("shell","rmdir"):
+                            assert not any(p.startswith(args[2]+"/") for p in staged_files)
+                            directories.remove(args[2])
+                        else:
+                            self.fail(f"Unexpected command: {args}")
+                        return ""
+                    usb.run=Mock(side_effect=run)
+                    if corrupt:
+                        with self.assertRaisesRegex(ValueError,"USB transfer mismatch.*"+corrupt):
+                            usb.push(PACKAGE,fixtures,manifest)
+                        if corrupt=="staging":
+                            self.assertFalse(private_files)
+                    else:
+                        usb.probe_binary_transfer()
+                        usb.push(PACKAGE,fixtures,manifest)
+                        for height in (1080,2160):
+                            name=f"source_{height}.mp4"
+                            self.assertEqual(private_files[INPUT+"/"+name],(fixtures/name).read_bytes())
+                    self.assertFalse(staged_files)
+                    self.assertFalse(directories)
+
+    def test_reject_non_test_transfer(self):
+        usb=Usb("unused")
+        usb.run=Mock()
+        with self.assertRaisesRegex(ValueError,"non-test package"):
+            usb.push(MAIN,None,None)
+        usb.run.assert_not_called()
 
     def test_report(self):
         for n in (300,600):

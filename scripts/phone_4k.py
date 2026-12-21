@@ -1,5 +1,6 @@
 """Local USB QA for WE CUT. No cloud test service, APK upload or production install."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -60,17 +61,59 @@ class Usb:
         return {"model":props["product.model"],"manufacturer":props["product.manufacturer"],
                 "sdk":int(props["build.version.sdk"]),"abi":props["product.cpu.abi"],"free_before":free}
 
+    @contextmanager
+    def staging_file(self, path, expected):
+        """ADB sync is binary-safe; avoid piping PC stdin through adb shell on Windows."""
+        require(re.fullmatch(r"[0-9a-f]{64}",expected) and digest(path)==expected,
+                "Host fixture changed: "+path.name)
+        directory="/data/local/tmp/wecut-qa-"+secrets.token_hex(12)
+        staged=directory+"/payload.bin"
+        # mkdir (without -p) must succeed before we own this random directory.
+        self.run("shell","mkdir",directory)
+        try:
+            self.run("push",str(path),staged,timeout=1200)
+            self.verify_remote_hash(expected,path.name,"ADB staging",
+                                    "exec-out","sha256sum",staged)
+            yield staged
+        finally:
+            try:
+                self.run("shell","rm","-f",staged)
+                self.run("shell","rmdir",directory)
+            except (ValueError,OSError,subprocess.TimeoutExpired):
+                print("Temporary QA transfer cleanup incomplete; remove only:",directory,flush=True)
+
+    def verify_remote_hash(self,expected,name,stage,*command):
+        result=self.run(*command,timeout=240).split()
+        actual=result[0] if result else "missing"
+        require(actual==expected,f"USB transfer mismatch ({stage}, {name}): expected {expected}, got {actual}")
+
+    def probe_binary_transfer(self):
+        print("Checking binary USB sync before building...",flush=True)
+        with tempfile.TemporaryDirectory(prefix="wecut_probe_") as tmp:
+            path=Path(tmp)/"binary.bin"
+            path.write_bytes(bytes(range(256))*256)  # includes CR/LF, NUL and 0x1a
+            with self.staging_file(path,digest(path)):
+                pass
+        print("Binary USB sync verified.",flush=True)
+
     def push(self,package,fixtures,manifest):
+        require(re.fullmatch(re.escape(MAIN)+r"\.qa[a-f0-9]{12}",package),"Refusing non-test package")
+        rows=manifest["fixtures"]
+        require(len(rows)==2 and {row["height"] for row in rows}=={1080,2160},"Invalid fixture set")
         self.run("shell","run-as",package,"mkdir","-p",INPUT)
-        for row in manifest["fixtures"]:
+        for row in rows:
             name="source_%d.mp4"%row["height"]
             path=fixtures/name
-            require(digest(path)==row["sha256"],"Host fixture changed")
-            with path.open("rb") as stream:
-                self.run("shell","-T",f"run-as {package} sh -c 'cat > {INPUT}/{name}'",
-                         stdin=stream,timeout=1200)
-            sha=self.run("exec-out","run-as",package,"sha256sum",INPUT+"/"+name,timeout=240)
-            require(sha.split()[0]==row["sha256"],"USB transfer mismatch")
+            print(f"Transferring {name} ({path.stat().st_size:,} bytes)...",flush=True)
+            with self.staging_file(path,row["sha256"]) as staged:
+                # The Android shell reads its own staging file. Only its child
+                # run-as process writes the app-private file, with no PC stdin.
+                target=INPUT+"/"+name
+                self.run("shell","-T",f"cat {staged} | run-as {package} sh -c 'cat > {target}'",
+                         stdin=subprocess.DEVNULL,timeout=1200)
+                self.verify_remote_hash(row["sha256"],name,"app-private copy",
+                                        "exec-out","run-as",package,"sha256sum",target)
+            print(f"{name}: USB and app-private SHA-256 verified.",flush=True)
 
     def wait(self,package,limit):
         end=time.monotonic()+limit
@@ -230,6 +273,7 @@ def main():
     require(not missing,"Missing local tools: "+", ".join(missing))
     if args.check:
         return
+    usb.probe_binary_transfer()
     package=MAIN+".qa"+secrets.token_hex(6)
     with tempfile.TemporaryDirectory(prefix="wc4k_") as tmp:
         directory=Path(tmp)
