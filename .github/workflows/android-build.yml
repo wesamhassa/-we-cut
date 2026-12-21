@@ -263,38 +263,8 @@ jobs:
           "$aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
           "$aapt" dump permissions "$apk"
           xml="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
-          printf '%s\n' "$xml" | grep -E 'android:allowBackup.*0x0
-          printf '%s\n' "$signature"
-          if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
-            echo 'Final APK requires production signing; debug key is not accepted.'
-            exit 1
-          fi
-          echo "APK checked locally; nothing uploaded by this step."
-
-      - name: Upload APK
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: we-cut-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-
-          printf '%s\n' "$xml" | grep -E 'android:usesCleartextTraffic.*0x0
-          printf '%s\n' "$signature"
-          if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
-            echo 'Final APK requires production signing; debug key is not accepted.'
-            exit 1
-          fi
-          echo "APK checked locally; nothing uploaded by this step."
-
-      - name: Upload APK
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: we-cut-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-
+          printf '%s\n' "$xml" | grep -E 'android:allowBackup.*0x0$'
+          printf '%s\n' "$xml" | grep -E 'android:usesCleartextTraffic.*0x0$'
           signature="$("$signer" verify --print-certs "$apk")"
           printf '%s\n' "$signature"
           if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
