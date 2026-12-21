@@ -12,6 +12,9 @@ import 'pro_export_plan.dart';
 import 'media_intake_policy.dart';
 import 'render_performance_policy.dart';
 import 'person_mask_bridge.dart';
+import 'hybrid_export_bridge.dart';
+import 'hybrid_export_policy.dart';
+import 'mp4_layout.dart';
 
 class ProExportMedia {
   const ProExportMedia(this.durationMs, this.hasVideo, this.hasAudio, this.bytes);
@@ -43,6 +46,8 @@ class ProExportCancelled implements Exception {
 /// Each controller owns exactly one native session; never cancels other edits.
 class ProExportJob {
   int? _sessionId;
+  HybridExportBridge? _native;
+  String engine = 'ffmpeg';
   bool _cancelled = false;
   bool _started = false;
   bool _finished = false;
@@ -50,8 +55,42 @@ class ProExportJob {
   Future<void> cancel() async {
     if (_finished) return;
     _cancelled = true;
+    final native = _native;
+    if (native != null) await native.cancel();
     final id = _sessionId;
     if (id != null) await FFmpegKit.cancel(id);
+  }
+
+  Future<bool> _ensureFastStart(File output,RenderResourceGuard guard) async {
+    if(await Mp4Layout.isFastStart(output))return true;
+    final status=await PersonMaskBridge.deviceStatus();
+    if(RenderPerformancePolicy.blocked(status,estimatedOutputBytes:await output.length())!=null)return false;
+    guard.check();
+    if(_cancelled)throw const ProExportCancelled();
+    final remux=File('${output.path}.faststart.mp4');
+    try {
+      final done=Completer<FFmpegSession>();
+      final session=await FFmpegKit.executeWithArgumentsAsync([
+        '-y',...MediaIntakePolicy.inputOptions,'-i',output.path,
+        '-map','0:v:0','-map','0:a:0?','-c','copy','-movflags','+faststart',remux.path
+      ],(s){if(!done.isCompleted)done.complete(s);});
+      _sessionId=session.getSessionId();
+      if((_cancelled||guard.failure!=null)&&!done.isCompleted){
+        try{await FFmpegKit.cancel(_sessionId!);}catch(_){}
+      }
+      final completed=await done.future;
+      _sessionId=null;
+      guard.check();
+      if(_cancelled)throw const ProExportCancelled();
+      if(!ReturnCode.isSuccess(await completed.getReturnCode())||!await remux.exists()||
+          !await Mp4Layout.isFastStart(remux))return false;
+      await output.delete();
+      await remux.rename(output.path);
+      return true;
+    }finally{
+      _sessionId=null;
+      if(await remux.exists())await remux.delete();
+    }
   }
 
   Future<File> run(File input, ProExportPlan plan, void Function(double) progress) async {
@@ -61,8 +100,10 @@ class ProExportJob {
     final guard=RenderResourceGuard(PersonMaskBridge.deviceStatus);
     try {
       plan.validate();
+      await MediaIntakePolicy.inspect(input,maxFileBytes:null);
       final estimate=plan.estimatedMb;
       final policy=await guard.start(estimatedOutputBytes:estimate==null?null:(estimate*1000000).ceil(),onBlocked:(_){
+        final native=_native;if(native!=null)unawaited(native.cancel());
         final id=_sessionId;if(id!=null)unawaited(FFmpegKit.cancel(id).catchError((Object _){}));
       });
       if (_cancelled) throw const ProExportCancelled();
@@ -72,15 +113,46 @@ class ProExportJob {
       if (_cancelled) throw const ProExportCancelled();
       output = File(p.join(directory.path,
           'WE_CUT_${DateTime.now().microsecondsSinceEpoch}.${plan.format}'));
-      final completed = Completer<FFmpegSession>();
       var last = 0.0;
+      if (HybridExportPolicy.eligible(plan,android:Platform.isAndroid)) {
+        final native=HybridExportBridge('export_${DateTime.now().microsecondsSinceEpoch}');
+        _native=native;
+        bool ok=false;
+        try {
+          ok=await native.run(input.path,output.path,plan,(value){
+            if(!_cancelled&&!_finished&&guard.failure==null&&value>last){last=value;progress(value);}
+          });
+        } finally { _native=null; }
+        guard.check();
+        if(_cancelled)throw const ProExportCancelled();
+        if(ok){
+          // Independently validate the completed native output before exposing it.
+          try{
+            ok=await _ensureFastStart(output,guard);
+            final result=await ProExportMedia.probe(output);
+            ok=ok&&HybridExportPolicy.validOutput(plan,durationMs:result.durationMs,hasVideo:result.hasVideo,hasAudio:result.hasAudio);
+          }catch(_){ok=false;}
+          guard.check();
+          if(_cancelled)throw const ProExportCancelled();
+          if(ok){
+            engine='media3';
+            _finished=true;
+            progress(1.0);
+            return output;
+          }
+        }
+        // Only delete this job's explicitly generated output; never touch input.
+        if(await output.exists())await output.delete();
+      }
+      final base=last;
+      final completed = Completer<FFmpegSession>();
       final session = await FFmpegKit.executeWithArgumentsAsync(
         plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads),
         (session) { if (!completed.isCompleted) completed.complete(session); },
         null,
         (stats) {
           if (_cancelled || _finished || guard.failure!=null) return;
-          final value = (stats.getTime() / plan.durationMs).clamp(0.0, 0.99).toDouble();
+          final value = HybridExportPolicy.fallbackProgress(base,stats.getTime() / plan.durationMs);
           if (value > last) { last = value; progress(value); }
         },
       );

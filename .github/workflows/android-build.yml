@@ -41,6 +41,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.3'
           cache: true
 
       - name: Run release compliance preflight
@@ -111,20 +112,16 @@ jobs:
       - name: Prepare and verify MediaPipe person model
         run: python3 scripts/prepare_person_model.py
 
-      - name: Install dependencies
-        env:
-          FINAL_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true }}
+      - name: Install locked dependencies
         run: |
-          if [ "$FINAL_RELEASE" = "true" ]; then
-            flutter pub get --enforce-lockfile
-            git diff --exit-code -- pubspec.lock
-          else
-            flutter pub get
-          fi
+          git ls-files --error-unmatch pubspec.lock
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
 
       - name: Verify dependency inventory and release gate
         run: |
           python3 tests/dependency_inventory_check.py
+          python3 tests/split_package_check.py
           flutter pub deps --json > "$RUNNER_TEMP/wecut-dart-deps.json"
           python3 - "$RUNNER_TEMP/wecut-dart-deps.json" <<'PY'
           import json, sys
@@ -153,6 +150,9 @@ jobs:
 
       - name: Check merge project persistence
         run: dart run tests/merge_project_check.dart
+
+      - name: Check hybrid hardware routing and safe fallback
+        run: dart run tests/hybrid_export_check.dart
 
       - name: Check professional export options and codecs
         run: |
@@ -269,37 +269,40 @@ jobs:
           "$RUNNER_TEMP/wecut-model-test/bin/python" -m pip install --quiet "numpy==1.26.4" "ai-edge-litert==1.4.0"
           "$RUNNER_TEMP/wecut-model-test/bin/python" tests/person_model_check.py
 
-      - name: Build release APK
-        run: flutter build apk --release
+      - name: Build release APKs by architecture
+        run: flutter build apk --release --split-per-abi --no-pub
+
+      - name: Measure architecture-specific package size
+        run: python3 scripts/audit_split_packages.py build/app/outputs/flutter-apk
 
       - name: Audit built APK compatibility and signing
         env:
           FINAL_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true }}
         run: |
           set -euo pipefail
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          test -s "$apk"
-          if [ "$FINAL_RELEASE" = "true" ]; then
-            python3 scripts/audit_android_apk.py "$apk" --strict
-          else
-            python3 scripts/audit_android_apk.py "$apk"
-          fi
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -n "$signer"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -n "$aapt"
-          "$aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
-          "$aapt" dump permissions "$apk"
-          xml="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
-          printf '%s\n' "$xml" | grep -E 'android:allowBackup.*0x0$'
-          printf '%s\n' "$xml" | grep -E 'android:usesCleartextTraffic.*0x0$'
-          signature="$("$signer" verify --print-certs "$apk")"
-          printf '%s\n' "$signature"
-          if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
-            echo 'Final APK requires production signing; debug key is not accepted.'
-            exit 1
-          fi
-          echo "APK checked locally; nothing uploaded by this step."
+          args=()
+          if [ "$FINAL_RELEASE" = "true" ]; then args+=(--strict); fi
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
+            test -s "$apk"
+            python3 scripts/audit_android_apk.py "$apk" --expected-abi "$abi" "${args[@]}"
+            "$aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
+            "$aapt" dump permissions "$apk"
+            xml="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
+            printf '%s\n' "$xml" | grep -E 'android:allowBackup.*0x0$'
+            printf '%s\n' "$xml" | grep -E 'android:usesCleartextTraffic.*0x0$'
+            signature="$("$signer" verify --print-certs "$apk")"
+            printf '%s\n' "$signature"
+            if [ "$FINAL_RELEASE" = "true" ] && printf '%s\n' "$signature" | grep -qi 'CN=Android Debug'; then
+              echo 'Final APK requires production signing; debug key is not accepted.'
+              exit 1
+            fi
+          done
+          echo "All ABI APKs checked locally; nothing uploaded by this step."
 
       - name: Inventory resolved packages and APK native payload
         env:
@@ -314,7 +317,9 @@ jobs:
             --config .dart_tool/package_config.json \
             --lock pubspec.lock \
             --gradle "$RUNNER_TEMP/wecut-gradle-deps.txt" \
-            --apk build/app/outputs/flutter-apk/app-release.apk \
+            --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-x86_64-release.apk \
             --model android/app/src/main/assets/wecut_selfie_segmenter.tflite \
             --output "$RUNNER_TEMP/wecut-dependency-inventory.json" "${args[@]}"
 
@@ -322,6 +327,9 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true && inputs.confirm_commit == github.sha }}
         uses: actions/upload-artifact@v4
         with:
-          name: we-cut-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: we-cut-final-abi-apks
+          path: |
+            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            build/app/outputs/flutter-apk/app-x86_64-release.apk
           if-no-files-found: error

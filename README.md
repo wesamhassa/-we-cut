@@ -11,7 +11,7 @@
 - `lib/screens/`: الشاشة الرئيسية ولوحات الفيديو والصوت والدمج.
 
 ## متطلبات البناء
-- Flutter 3.44 أو أحدث.
+- Flutter 3.50.3 (إصدار CI المثبت).
 - Dart 3.12 أو أحدث.
 - Android minSdk: 24.
 - يتطلب بناء Android وجود Android SDK وJava 17 ضمن بيئة Flutter.
@@ -28,13 +28,16 @@ flutter create --platforms=android --project-name we_cut --org com.wecut .
 ```bash
 flutter pub get
 flutter analyze
-flutter build apk --release
+flutter build apk --release --split-per-abi
 ```
 
 ملف APK الناتج:
-`build/app/outputs/flutter-apk/app-release.apk`
+`build/app/outputs/flutter-apk/app-<abi>-release.apk` (حزمة مستقلة لكل معمارية)
 
 يوجد سير عمل GitHub Actions ينشئ ملفات Android، ويحل الاعتماديات، ويجري التحليل والبناء، ولا يرفع APK عند الدفع الاعتيادي. الرفع محصور في تشغيل الإصدار النهائي المعتمد صراحةً بعد اجتياز بوابات التوقيع والتوافق ومراجعة التراخيص.
+
+## محرك التصدير الهجين
+مسار Android Media3 اختياري للتصدير المتوافق، مع رجوع آمن إلى FFmpeg لجميع الميزات الأخرى. راجع [مراجعة المحرك والحجم](docs/hybrid_export.md).
 
 ## ترخيص FFmpeg
 الحزمة الحالية `ffmpeg_kit_flutter_new` هي نسخة Full GPL وتتضمن مكونات GPL مثل x264. يُحظر النشر النهائي حتى تُحسم طريقة توزيع التطبيق ومتطلبات GPL والحقوق الأخرى. راجع [سجل التدقيق](docs/dependency_license_review.md)؛ لا يُعد هذا تصريحًا بالنشر.

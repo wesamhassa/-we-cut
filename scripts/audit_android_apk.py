@@ -26,7 +26,7 @@ def aligned_elf(reader):
         if align<PAGE or align%PAGE or p_offset%PAGE!=vaddr%PAGE:return False
     return found
 
-def run(apk,strict):
+def run(apk,strict,expected_abi=None):
     errors=[]
     counts={}
     with zipfile.ZipFile(apk) as z, open(apk,"rb") as raw:
@@ -47,9 +47,14 @@ def run(apk,strict):
                 if (info.header_offset+30+name+extra)%PAGE:
                     errors.append("ZIP 16KiB: "+info.filename)
     print("APK native library ABI counts:",counts)
-    if not counts.get("arm64-v8a"):errors.append("Missing arm64-v8a")
+    if expected_abi:
+        if set(counts) != {expected_abi}:
+            raise SystemExit("Split ABI mismatch: expected " + expected_abi + ", observed " + str(counts))
+    elif not counts.get("arm64-v8a"):errors.append("Missing arm64-v8a")
     for error in errors:print("COMPATIBILITY ISSUE:",error)
-    if not errors:print("Native 64-bit ELF/ZIP 16KiB alignment checks passed (runtime device testing still required).")
+    if not errors:
+        if expected_abi=="armeabi-v7a":print("32-bit ABI package verified; 64-bit alignment test not applicable.")
+        else:print("Native 64-bit ELF/ZIP 16KiB alignment checks passed (runtime device testing still required).")
     if errors and strict:raise SystemExit("Final APK blocked by compatibility audit.")
     return errors
 
@@ -57,5 +62,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("apk",type=Path)
     parser.add_argument("--strict",action="store_true")
+    parser.add_argument("--expected-abi", choices=["armeabi-v7a","arm64-v8a","x86_64"])
     args=parser.parse_args()
-    run(args.apk,args.strict)
+    run(args.apk,args.strict,args.expected_abi)

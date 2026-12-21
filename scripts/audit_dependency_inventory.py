@@ -60,19 +60,34 @@ def dart_inventory(deps, config_path):
     return sorted(rows, key=lambda p: p["name"])
 
 def native_inventory(apk):
+    paths = [apk] if isinstance(apk, Path) else list(apk)
     rows = []
-    with zipfile.ZipFile(apk) as archive:
-        for entry in sorted(archive.infolist(), key=lambda f: f.filename):
-            if not re.fullmatch(r"lib/[^/]+/[^/]+\.so", entry.filename):
-                continue
-            h = hashlib.sha256()
-            with archive.open(entry) as stream:
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    h.update(block)
-            rows.append({"path": entry.filename, "bytes": entry.file_size, "sha256": h.hexdigest()})
-    if not any(r["path"].startswith("lib/arm64-v8a/") for r in rows):
+    seen = set()
+    abis = set()
+    for path in paths:
+        file_abis = set()
+        with zipfile.ZipFile(path) as archive:
+            for entry in sorted(archive.infolist(), key=lambda f: f.filename):
+                if not re.fullmatch(r"lib/[^/]+/[^/]+\.so", entry.filename):
+                    continue
+                abi = entry.filename.split("/")[1]
+                file_abis.add(abi)
+                if entry.filename in seen:
+                    raise ValueError("Duplicate native payload: " + entry.filename)
+                seen.add(entry.filename)
+                h = hashlib.sha256()
+                with archive.open(entry) as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        h.update(block)
+                rows.append({"path": entry.filename, "bytes": entry.file_size, "sha256": h.hexdigest()})
+        if len(paths)>1 and (len(file_abis)!=1 or abis.intersection(file_abis)):
+            raise ValueError("Each ABI split must contain exactly one distinct architecture")
+        abis.update(file_abis)
+    if "arm64-v8a" not in abis:
         raise ValueError("No arm64 native libraries")
-    return rows
+    if len(paths)>1 and abis != {"arm64-v8a","armeabi-v7a","x86_64"}:
+        raise ValueError("Missing required split architectures")
+    return sorted(rows,key=lambda row: row["path"])
 
 def graph_coordinates(graph):
     # Gradle dependency text is a second evidence source, not a complete
@@ -127,7 +142,8 @@ def main():
     p.add_argument("--review", type=Path, required=True)
     p.add_argument("--preflight", action="store_true")
     p.add_argument("--strict", action="store_true")
-    for name in ("deps", "config", "lock", "gradle", "apk", "model", "output"):
+    p.add_argument("--apk", type=Path, action="append")
+    for name in ("deps", "config", "lock", "gradle", "model", "output"):
         p.add_argument("--" + name, type=Path)
     args = p.parse_args()
     review = load_json(args.review)

@@ -51,3 +51,14 @@ dependencies {
 }
 '''
     gradle.write_text(text)
+
+marker = "// WE CUT hybrid export"
+text = gradle.read_text()
+if marker not in text:
+    text += '''
+// WE CUT hybrid export
+dependencies {
+    implementation("androidx.media3:media3-transformer:1.9.2")
+}
+'''
+    gradle.write_text(text)

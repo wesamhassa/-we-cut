@@ -51,6 +51,22 @@ class InventoryTests(unittest.TestCase):
             self.assertNotEqual(one["inventory_sha256"], two["inventory_sha256"])
             self.assertTrue(any("exact" in e for e in audit.review_errors(review, two)))
 
+    def test_split_inventory(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths=[]
+            for abi in ("arm64-v8a","armeabi-v7a","x86_64"):
+                path=Path(d)/f"{abi}.zip"
+                with zipfile.ZipFile(path,"w") as z:
+                    z.writestr(f"lib/{abi}/libtest.so",abi.encode())
+                paths.append(path)
+            rows=audit.native_inventory(paths)
+            self.assertEqual(len(rows),3)
+            self.assertEqual(rows,audit.native_inventory(list(reversed(paths))))
+            with self.assertRaises(ValueError):
+                audit.native_inventory(paths[:2])
+            with self.assertRaises(ValueError):
+                audit.native_inventory([paths[0],paths[0],paths[2]])
+
     def test_invalid_native_and_gradle(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "fixture.zip"
