@@ -14,6 +14,14 @@ on:
       - 'lib/services/pro_export_plan.dart'
       - 'lib/services/pro_export_service.dart'
       - 'lib/services/smart_edit_plan.dart'
+      - 'lib/services/native_filter_policy.dart'
+      - 'lib/services/effects_plan.dart'
+      - 'lib/services/ffmpeg_service.dart'
+      - 'lib/services/effects_render_service.dart'
+      - 'lib/screens/smart_studio_screen.dart'
+      - 'tests/native_filter_policy_check.dart'
+      - 'scripts/configure_compact_packaging.py'
+      - 'scripts/package_size_experiment.py'
       - 'scripts/audit_android_licenses.py'
       - 'scripts/audit_ffmpeg_native_payload.py'
       - 'tests/ffmpeg_native_payload_check.py'
@@ -125,6 +133,10 @@ jobs:
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Verify stable and candidate encoder policies
         run: dart run tests/h264_encoder_policy_check.dart
+      - name: Verify native filter policy in both configurations
+        run: |
+          dart run tests/native_filter_policy_check.dart
+          dart run --define=WE_CUT_LGPL_CANDIDATE=true tests/native_filter_policy_check.dart
       - name: Verify and prepare exact Android NDK (bounded retry)
         run: |
           python3 tests/android_ndk_preflight_check.py
@@ -147,10 +159,27 @@ jobs:
           python3 tests/flutter_engine_license_check.py
           (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain) > "$RUNNER_TEMP/candidate-flutter-graph.txt"
           python3 scripts/audit_flutter_engine_licenses.py --graph "$RUNNER_TEMP/candidate-flutter-graph.txt" --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+      - name: Measure compact ARM64 candidate with preserved exact notices
+        run: |
+          set -euo pipefail
+          trial="$(mktemp -d "$RUNNER_TEMP/wecut-candidate-compact.XXXXXX")"
+          trap 'rm -rf "$trial"' EXIT
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          cp "$apk" "$trial/standard.apk"
+          python3 scripts/configure_compact_packaging.py android/app/build.gradle.kts
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a --strict
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$signer" verify --print-certs "$apk"
+          python3 scripts/package_size_experiment.py "$trial/standard.apk" "$apk"
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk "$apk" --require-notices
+          echo "Compact candidate measured; no APK uploaded."
       - name: Build isolated Android runtime test
         run: flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_candidate_smoke.dart --dart-define=WE_CUT_LGPL_CANDIDATE=true
       - name: Check candidate emulator binary and packaged native notices
-        run: python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk build/app/outputs/flutter-apk/app-x86_64-debug.apk --require-notices
+        run: |
+          python3 scripts/package_size_experiment.py build/app/outputs/flutter-apk/app-x86_64-debug.apk --abi x86_64 --verify-mode compact
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk build/app/outputs/flutter-apk/app-x86_64-debug.apk --require-notices
       - name: Enable KVM on runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

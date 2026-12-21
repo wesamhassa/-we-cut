@@ -1,5 +1,6 @@
 import 'h264_encoder_policy.dart';
 import 'media_intake_policy.dart';
+import 'native_filter_policy.dart';
 /// Trusted, parameter-only effect catalog. No arbitrary commands from packs.
 enum VideoEffectKind {
   cinematic('سينمائي', 'لون', 'eq'),
@@ -15,22 +16,23 @@ enum VideoEffectKind {
   vignette('تظليل الحواف', 'إبداعي', 'vignette'),
   grain('حبيبات فيلم', 'إبداعي', 'noise');
 
-  const VideoEffectKind(this.label, this.category, this.filter);
-  final String label, category, filter;
+  const VideoEffectKind(this.label, this.category, this._stableFilter);
+  final String label, category, _stableFilter;
+  String get filter => _stableFilter=='eq' ? NativeFilterPolicy.colorFilter : _stableFilter;
 
   String expression(int strength) {
     if (strength < 0 || strength > 100) throw const FormatException('Invalid strength');
     final x = strength / 100;
     String n(double v) => v.toStringAsFixed(4);
     return switch (this) {
-      cinematic => 'eq=contrast=${n(1+0.35*x)}:saturation=${n(1-0.32*x)}:gamma=${n(1-0.12*x)}',
+      cinematic => NativeFilterPolicy.color(contrast:1+0.35*x,saturation:1-0.32*x,gamma:1-0.12*x),
       warm => 'colorbalance=rs=${n(0.15*x)}:gs=${n(0.04*x)}:bs=${n(-0.12*x)}:rm=${n(0.1*x)}:bm=${n(-0.08*x)}',
       cool => 'colorbalance=rs=${n(-0.11*x)}:bs=${n(0.15*x)}:rm=${n(-0.08*x)}:bm=${n(0.10*x)}',
       monochrome => 'hue=s=${n(1-x)}',
       vintage => 'colorchannelmixer=rr=${n(1-0.607*x)}:rg=${n(0.769*x)}:rb=${n(0.189*x)}:gr=${n(0.349*x)}:gg=${n(1-0.314*x)}:gb=${n(0.168*x)}:br=${n(0.272*x)}:bg=${n(0.534*x)}:bb=${n(1-0.869*x)}',
-      saturate => 'eq=saturation=${n(1+0.8*x)}',
-      light => 'eq=brightness=${n(0.16*x)}',
-      contrast => 'eq=contrast=${n(1+0.55*x)}',
+      saturate => NativeFilterPolicy.color(saturation:1+0.8*x),
+      light => NativeFilterPolicy.color(brightness:0.16*x),
+      contrast => NativeFilterPolicy.color(contrast:1+0.55*x),
       sharp => 'unsharp=5:5:${n(1.5*x)}:5:5:0',
       blur => 'gblur=sigma=${n(12*x)}',
       vignette => 'vignette=angle=${n(0.75*x)}',

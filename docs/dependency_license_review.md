@@ -143,3 +143,15 @@ evidence does not change any compliance approval flag, resolve the
 four incomplete Maven POM declarations, establish source/relinking
 compliance, or clear third-party codec/patent obligations. Review the
 new CI evidence before release; no APK is published by these tests.
+
+### Native AAR evidence observed (2026-12-21)
+
+Candidate [job 157039537518](https://github.com/wesamhassa/-we-cut/actions/runs/50877325642/job/157039537518)
+verified 72 exact AAR notice entries (672,371 bytes raw) packaged in
+both ARM64 release and x86_64 debug APKs, and nine FFmpeg native library
+hashes identical per ABI. Native API returned n8.1.3, matching the
+notice's stated FFmpeg version. No change to the release compliance
+approval flags: source/relinking, redistribution/patent review and
+four unresolved Maven POM declarations remain open. The candidate
+runtime failed on a GPL-dependent filter; this is a functionality
+blocker, not proof of license noncompliance or compliance.

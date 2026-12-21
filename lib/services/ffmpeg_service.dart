@@ -1,5 +1,6 @@
 import 'text_overlay_geometry.dart';
 import 'h264_encoder_policy.dart';
+import 'native_filter_policy.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -429,7 +430,7 @@ class FFmpegService {
           'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=$safeColor';
     final safeCrf = crf.clamp(18, 35);
     final cmd =
-        '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${!cropToFill && background == 'blur' ? '-filter_complex "[0:v]split=2[bg][fg];[bg]scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height,boxblur=20:2[b];[fg]scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2[f];[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"' : '-vf "$scaleFilter,setsar=1,fps=30,format=yuv420p"'} '
+        '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${!cropToFill && background == 'blur' ? '-filter_complex "[0:v]split=2[bg][fg];[bg]scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height,${NativeFilterPolicy.backgroundBlur}[b];[fg]scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2[f];[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"' : '-vf "$scaleFilter,setsar=1,fps=30,format=yuv420p"'} '
         '-map ${!cropToFill && background == 'blur' ? '"[v]"' : '0:v:0'} -map 0:a? ${H264EncoderPolicy.text(crf:safeCrf.toInt(),maxEdge:width>height?width:height,fps:30)} '
         '-c:a aac -b:a 192k -movflags +faststart "$out"';
 

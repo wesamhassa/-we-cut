@@ -215,3 +215,35 @@ it to match the declared 8.1.3 release before adoption. This is a new
 gate, not yet an observed pass. Source/relinking obligations, exact
 native transforms, codec patent questions and complete distribution
 review remain outstanding.
+
+### Verified upstream filter availability and targeted candidate fixes (2026-12-21)
+
+[Candidate run 50877325642](https://github.com/wesamhassa/-we-cut/actions/runs/50877325642)
+observed native FFmpeg n8.1.3 and verified all 72 notices (672,371 raw
+bytes) and nine FFmpeg native library hashes in each actual ARM64
+and x86_64 APK against AAR
+ddd0a2db9d5611bd28dd1a872f6bb54d501355f2e2416f1d7e2ccce21fa15354.
+Watermark, timeline, lossless mask, person-composite, layers, proxy and
+format stages produced positive partial evidence. The whole runtime
+suite still failed at the smart balance graph, with native log
+"No such filter: 'eq'". Upstream n8.1.3 configure declares eq, hqdn3d
+and boxblur GPL-dependent:
+https://github.com/FFmpeg/FFmpeg/blob/n8.1.3/configure
+
+Experimental LGPL replacements are range-aware lutyuv for color
+controls/presets, bounded-window nlmeans for spatial denoising and
+gblur for aspect-ratio background blur. Stable paths retain their
+original algorithms. These replacements preserve feature controls and
+preset IDs, not guaranteed pixel equivalence to the old algorithms.
+The capability parser accepts FFmpeg 7 three-column and FFmpeg 8
+two-column filter flags. Candidate QA now requires filter inventory,
+all 12 timed effects, 10 transitions, actual blurred resize, timed LUT
+pixel isolation, synthetic noise reduction and all seven smart cases.
+Host FFmpeg 7.1.6 validated the corresponding expressions on a
+320x180/15 fps synthetic fixture (noise MSE 21.938945 before,
+3.840288 after), not Android results or universal denoise quality.
+Candidate ARM64 compact measurement will include preserved notice
+assets and compare exact native, assets and DEX payloads; candidate
+runtime is exercised using compact x86_64 packaging. No APK upload.
+Adoption, physical-device verification and distribution approval
+remain blocked pending evidence.

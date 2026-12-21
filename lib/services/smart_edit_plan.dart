@@ -3,6 +3,7 @@ import 'media_intake_policy.dart';
 import 'dart:math' as math;
 import 'layer_render_plan.dart';
 import 'motion_tracker.dart';
+import 'native_filter_policy.dart';
 
 enum KeyScreen {green,blue}
 enum SmartBackdrop {dark,white,blue,image}
@@ -26,8 +27,8 @@ class SmartEditPlan {
   int get durationMs=>previewStartMs==null?sourceMs:math.min(6000,sourceMs-offset);
   bool get hasEdit=>stabilize||denoise>0||sharpness>0||deflicker||balance!=0||keyScreen!=null||track!=null;
   Set<String> get requiredFilters=>{
-    if(stabilize)'deshake',if(denoise>0)'hqdn3d',if(sharpness>0)'unsharp',
-    if(deflicker)'deflicker',if(balance!=0)'eq',
+    if(stabilize)'deshake',if(denoise>0)NativeFilterPolicy.denoiseFilter,if(sharpness>0)'unsharp',
+    if(deflicker)'deflicker',if(balance!=0)NativeFilterPolicy.colorFilter,
     if(keyScreen!=null)...{'chromakey','overlay',if(despill)'despill'},
     if(track!=null)...{'sendcmd','drawbox'}
   };
@@ -80,8 +81,8 @@ class SmartEditPlan {
       'pad=$w:$h:(ow-iw)/2:(oh-ih)/2','setsar=1','fps=30','format=yuv420p',
       if(stabilize)'deshake=rx=16:ry=16:edge=mirror',
       if(deflicker)'deflicker=size=5:mode=median',
-      if(denoise>0)'hqdn3d=${_n(denoise*5)}:${_n(denoise*3.5)}:${_n(denoise*6)}:${_n(denoise*4.5)}',
-      if(balance!=0)'eq=brightness=${_n(balance*.08)}:contrast=${_n(1+balance*.12)}:saturation=${_n(1+balance*.10)}',
+      if(denoise>0)NativeFilterPolicy.denoise(denoise),
+      if(balance!=0)NativeFilterPolicy.color(brightness:balance*.08,contrast:1+balance*.12,saturation:1+balance*.10,precision:5),
       if(sharpness>0)'unsharp=5:5:${_n(sharpness*1.1)}:5:5:0',
       'tpad=stop_mode=clone:stop_duration=$d','trim=duration=$d',
     ];

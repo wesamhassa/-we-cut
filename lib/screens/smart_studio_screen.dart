@@ -12,6 +12,7 @@ import '../services/media_import_service.dart';
 import '../services/motion_tracker.dart';
 import '../services/pro_export_service.dart';
 import '../services/smart_edit_plan.dart';
+import '../services/native_filter_policy.dart';
 import 'draft_render_studio_state.dart';
 import '../services/studio_draft_store.dart';
 import 'person_isolation_screen.dart';
@@ -202,9 +203,9 @@ class _SmartStudioState extends DraftRenderStudioState<SmartStudioScreen>{
         _heading('تحسين الصورة'),
         _toggle('تثبيت الاهتزاز','deshake',_stabilize,(v){_stabilize=v;if(v)_track=false;},subtitle:'يعالج الاهتزازات الأفقية والرأسية الصغيرة'),
         _toggle('تخفيف وميض الإضاءة','deflicker',_deflicker,(v)=>_deflicker=v),
-        _slider('تقليل التشويش',_denoise,0,1,(v)=>_denoise=v,filter:'hqdn3d'),
+        _slider('تقليل التشويش',_denoise,0,1,(v)=>_denoise=v,filter:NativeFilterPolicy.denoiseFilter),
         _slider('حدة التفاصيل',_sharpen,0,1,(v)=>_sharpen=v,filter:'unsharp'),
-        _slider('الإضاءة والتباين',_balance,-1,1,(v)=>_balance=v,filter:'eq'),
+        _slider('الإضاءة والتباين',_balance,-1,1,(v)=>_balance=v,filter:NativeFilterPolicy.colorFilter),
         const Divider(),
         _heading('تغيير الخلفية'),
         FilledButton.tonalIcon(onPressed:locked?null:_openPersonIsolation,icon:const Icon(Icons.person_outline),label:const Text('عزل الأشخاص دون شاشة خضراء')),

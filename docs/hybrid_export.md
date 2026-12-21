@@ -185,3 +185,24 @@ the exact NDK and emulator/image prerequisites with bounded download
 retries and verifies the expected installed files. Fixture tests exercise
 success, transient failure, persistent failure and incomplete downloads.
 The compact trial remains isolated; release packaging is unchanged.
+
+### Verified compact stable build and emulator runtime (2026-12-21)
+
+[Build 50877325668](https://github.com/wesamhassa/-we-cut/actions/runs/50877325668)
+reproduced signed development ARM64 APK sizes: standard 81,457,559 bytes,
+compact 39,150,459 bytes (51.94% fewer download bytes). All 15 native
+libraries and 53 native/asset/DEX payload entries matched by SHA-256; the
+strict APK compatibility and signature checks passed.
+
+[Runtime matrix 50877325563](https://github.com/wesamhassa/-we-cut/actions/runs/50877325563)
+passed both standard and compact x86_64 debug variants, including
+the Arabic/watermark and audio/video quality checks. SSIM was identical
+in both variants: 0.9986017416666668 (720p) and 0.9976987083333332
+(1080p). Install time was 9241/10070 ms (standard/compact); app start
+reported 9133/6423 ms respectively. Software export elapsed times
+at 720p were 2606/1539 ms, and at 1080p 4754/3283 ms. These separate
+emulator runs do not establish a causal speedup or real-device parity.
+The installed code directory size was not readable. Estimated compact
+APK plus extracted native payload is 117,333,147 bytes, not a measured
+phone footprint. Compact is the preferred download-size candidate
+pending final engine approval and physical ARM64 runtime checks.

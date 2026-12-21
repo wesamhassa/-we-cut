@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'effects_plan.dart';
+import 'native_filter_policy.dart';
 import 'layer_render_plan.dart';
 import 'smart_edit_plan.dart';
 import 'motion_tracker.dart';
@@ -32,8 +33,7 @@ class EffectsCapabilities {
       final session = await FFmpegKit.executeWithArguments(['-hide_banner','-filters']);
       if (!ReturnCode.isSuccess(await session.getReturnCode())) return null;
       final log = await session.getLogsAsString() ?? '';
-      final found = RegExp(r'^\s*[TSC.]{3}\s+(\w+)\s+', multiLine:true)
-          .allMatches(log).map((m)=>m.group(1)!).toSet();
+      final found = NativeFilterPolicy.parseCapabilities(log);
       return found.isEmpty ? null : found;
     } catch (_) { return null; }
   }

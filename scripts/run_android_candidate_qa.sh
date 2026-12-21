@@ -40,6 +40,10 @@ r=json.loads(os.environ["QA_REPORT"])
 assert re.match(r"^n?8\.1\.3(?:$|[-+ ])",r["native_ffmpeg_version"])
 assert len(r["exports"])==2 and len(r["formats"])==8 and len(r["benchmarks"])==2
 assert r["implicit_quality"]["target_kbps"]==667 and r["implicit_quality"]["ssim"]>=.90
+assert set(r["effect_cases"])=={"cinematic","warm","cool","monochrome","vintage","saturate","light","contrast","sharp","blur","vignette","grain"}
+assert set(r["transition_cases"])=={"cut","fade","black","white","wipeLeft","wipeRight","slideLeft","slideRight","circle","dissolve"}
+assert r["platform_blur"] and r["timed_lut"]
+assert 0 <= r["denoise_quality"]["denoised_mse"] < .9*r["denoise_quality"]["noisy_mse"]
 assert set(r["smart_cases"])=={"balance","denoise_silent","denoise_audio","sharpen","combined","stabilize_deflicker","chroma"}
 assert all(r[key] for key in ("effect","transition","proxy","layers","smart","timeline","watermark","lossless_mask","person_composite","source_unchanged"))
 PY

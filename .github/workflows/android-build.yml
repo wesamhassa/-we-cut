@@ -177,7 +177,10 @@ jobs:
         run: dart run tests/hybrid_export_check.dart
 
       - name: Verify encoder policy retains production options
-        run: dart run tests/h264_encoder_policy_check.dart
+        run: |
+          dart run tests/h264_encoder_policy_check.dart
+          dart run tests/native_filter_policy_check.dart
+          dart run --define=WE_CUT_LGPL_CANDIDATE=true tests/native_filter_policy_check.dart
       - name: Check professional export options and codecs
         run: |
           if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then

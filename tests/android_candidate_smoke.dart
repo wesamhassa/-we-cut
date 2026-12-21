@@ -11,6 +11,9 @@ import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import '../lib/services/effects_plan.dart';
+import '../lib/services/effects_render_service.dart';
+import '../lib/services/native_filter_policy.dart';
+import '../lib/services/ffmpeg_service.dart';
 import '../lib/services/h264_encoder_policy.dart';
 import '../lib/services/layer_render_plan.dart';
 import '../lib/services/multitrack_timeline.dart';
@@ -95,6 +98,15 @@ Future<void> checkCandidate() async {
     stage('native_version_evidence');
     final nativeVersion=((await FFmpegKitConfig.getFFmpegVersion())??'').trim();
     print('WE_CUT_NATIVE_FFMPEG_VERSION $nativeVersion');
+    stage('native_filter_inventory');
+    final available=(await EffectsCapabilities.filters())??(throw StateError('Candidate filter inventory unavailable'));
+    final requiredFilters=<String>{for(final kind in VideoEffectKind.values)kind.filter,
+      NativeFilterPolicy.denoiseFilter,'gblur','deshake','deflicker','chromakey','despill',
+      'overlay','sendcmd','drawbox','xfade','acrossfade','ssim'};
+    final missing=requiredFilters.difference(available);
+    print('WE_CUT_CANDIDATE_FILTERS ${jsonEncode({'count':available.length,'required':requiredFilters.toList(),'missing':missing.toList()})}');
+    require(missing.isEmpty,'Missing native candidate filters: $missing');
+    require(!available.contains('eq')&&!available.contains('hqdn3d')&&!available.contains('boxblur'),'Unexpected candidate GPL filter');
     final root=await getApplicationDocumentsDirectory();
     final dir=await Directory(root.path).createTemp('candidate_');
     cleanup=dir;
@@ -168,22 +180,74 @@ Future<void> checkCandidate() async {
     final benchmarks=await runEncodeBenchmark(dir,ff,onStage:stage);
     print('WE_CUT_CANDIDATE_QUALITY ${jsonEncode({'native_ffmpeg_version':nativeVersion,'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks})}');
 
-    // Exercise the migrated effect graph, transition graph and proxy output.
-    final effect=File('${dir.path}/effect.mp4');
-    await ff(VideoEffectPlan(source:src.path,sourceMs:2000,previewStartMs:0,
-      previewLengthMs:1000,steps:[const VideoEffectStep(VideoEffectKind.monochrome,strength:100)])
-      .arguments(effect.path));
-    final transition=File('${dir.path}/transition.mp4');
-    await ff(TransitionPlan(clips:[TransitionClip(src.path,60,true),TransitionClip(src.path,60,true)],
-      transitions:[const TransitionSpec(TransitionKind.fade,durationMs:500)],width:640,height:360)
-      .arguments(transition.path));
+    // Exercise every catalog member using the actual native candidate.
+    final effectCases=<String>[];
+    for(final kind in VideoEffectKind.values){
+      final output=File('${dir.path}/effect_${kind.name}.mp4');
+      final plan=VideoEffectPlan(source:src.path,sourceMs:2000,previewStartMs:0,
+        previewLengthMs:1000,steps:[VideoEffectStep(kind,strength:60,startMs:200,endMs:800)]);
+      await ff(plan.arguments(output.path));
+      final info=await qaProbe(output);
+      require(info.hasVideo&&info.hasAudio&&(info.durationMs-1000).abs()<150,'Effect ${kind.name} streams/duration');
+      effectCases.add(kind.name);
+      await output.delete();
+    }
+    final transitionCases=<String>[];
+    for(final kind in TransitionKind.values){
+      final output=File('${dir.path}/transition_${kind.name}.mp4');
+      final plan=TransitionPlan(clips:[TransitionClip(src.path,30,true),TransitionClip(src.path,30,true)],
+        transitions:[TransitionSpec(kind,durationMs:300)],width:320,height:180);
+      await ff(plan.arguments(output.path));
+      final info=await qaProbe(output);
+      require(info.hasVideo&&info.hasAudio&&(info.durationMs-plan.durationMs).abs()<200,'Transition ${kind.name} streams/duration');
+      transitionCases.add(kind.name);
+      await output.delete();
+    }
+    // Exercise the public aspect-ratio service, not an approximation of its graph.
+    stage('platform_blur_background');
+    final resized=await FFmpegService.resizeVideoForPlatform(input:src.path,width:360,height:640,cropToFill:false,background:'blur');
+    try {
+      final info=await qaProbe(resized);
+      require(info.hasVideo&&info.hasAudio&&info.sourceEdge==640&&(info.durationMs-2000).abs()<200,'Blurred platform resize streams/duration');
+    }finally{if(await resized.exists())await resized.delete();}
     final proxy=File('${dir.path}/proxy.mp4');
     await ff(TimelineProxyRequest(src.path,0,30,640).arguments(proxy.path));
-    for(final item in [effect,transition,proxy]) {
-      require((await qaProbe(item)).hasVideo,'Missing candidate graph output');
+    final proxyInfo=await qaProbe(proxy);
+    require(proxyInfo.hasVideo&&!proxyInfo.hasAudio,'Proxy stream layout');
+
+    // Measure synthetic noise reduction using raw samples, not lossy encoder output.
+    final clean=File('${dir.path}/clean.yuv');
+    final noisy=File('${dir.path}/noisy.yuv');
+    final denoised=File('${dir.path}/denoised.yuv');
+    await ff(['-f','lavfi','-i','testsrc2=s=320x180:r=15:d=1','-pix_fmt','yuv420p','-f','rawvideo',clean.path]);
+    final rawArgs=['-f','rawvideo','-pix_fmt','yuv420p','-s','320x180','-r','15'];
+    await ff([...rawArgs,'-i',clean.path,'-filter_threads','1','-vf','noise=alls=16:allf=t+u:all_seed=42','-f','rawvideo',noisy.path]);
+    await ff([...rawArgs,'-i',noisy.path,'-filter_threads','1','-vf',NativeFilterPolicy.denoise(.5),'-f','rawvideo',denoised.path]);
+    final referencePixels=await clean.readAsBytes();
+    double mse(List<int> samples){
+      require(samples.length==referencePixels.length&&samples.isNotEmpty,'Denoise frame/sample preservation');
+      var sum=0;
+      for(var i=0;i<samples.length;i++){final delta=samples[i]-referencePixels[i];sum+=delta*delta;}
+      return sum/samples.length;
     }
-    require((await qaProbe(transition)).hasAudio,'Transition audio missing');
-    require(!(await qaProbe(proxy)).hasAudio,'Proxy unexpectedly has audio');
+    final noisyMse=mse(await noisy.readAsBytes()),denoisedMse=mse(await denoised.readAsBytes());
+    require(noisyMse>0&&denoisedMse<noisyMse*.9,'Candidate did not reduce synthetic noise enough');
+    final noiseReport={'noisy_mse':noisyMse,'denoised_mse':denoisedMse};
+    print('WE_CUT_CANDIDATE_DENOISE ${jsonEncode(noiseReport)}');
+
+    // Verify a range-limited LUT actually changes pixels inside the interval only.
+    final timed=File('${dir.path}/timed.yuv');
+    final timedStep=const VideoEffectStep(VideoEffectKind.light,strength:80,startMs:200,endMs:800);
+    await ff([...rawArgs,'-i',clean.path,'-vf',timedStep.expression(0),'-f','rawvideo',timed.path]);
+    final adjusted=await timed.readAsBytes();
+    require(adjusted.length==referencePixels.length,'Timed LUT sample count');
+    const frameBytes=320*180*3~/2;
+    bool frameChanged(int frame){
+      final start=frame*frameBytes,end=start+frameBytes;
+      for(var i=start;i<end;i++){if(adjusted[i]!=referencePixels[i])return true;}
+      return false;
+    }
+    require(!frameChanged(0)&&frameChanged(6)&&!frameChanged(14),'Timed LUT changed wrong interval');
 
     final layer=File('${dir.path}/layer.mp4');
     await ff(LayerRenderPlan(source:src.path,sourceMs:2000,canvas:const LayerCanvas(640,360),
@@ -194,7 +258,7 @@ Future<void> checkCandidate() async {
     final project=TimelineProject(clips:[
       TimelineClip(id:'first',file:src.path,label:'A',track:TimelineTrack.video,sourceFrames:60,inFrame:0,outFrame:30,hasAudio:true),
       TimelineClip(id:'second',file:src.path,label:'B',track:TimelineTrack.video,sourceFrames:60,inFrame:30,outFrame:60,hasAudio:true,
-        effect:VideoEffectKind.warm,transition:TransitionKind.fade,transitionFrames:9),
+        effect:VideoEffectKind.cinematic,transition:TransitionKind.fade,transitionFrames:9),
     ]);
     await ff(TimelineRenderPlan(project:project,originalCanvas:const LayerCanvas(640,360)).arguments(timeline.path));
     for(final output in [layer,timeline]){
@@ -241,7 +305,7 @@ Future<void> checkCandidate() async {
     await ff(plan.arguments(manifest.path,composite.path,compressed:true));
     final compositeInfo=await qaProbe(composite);
     require(compositeInfo.hasVideo&&compositeInfo.hasAudio&&(compositeInfo.durationMs-1000).abs()<150,'Candidate mask composite streams/duration');
-    print('WE_CUT_CANDIDATE_PARTIAL ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,'proxy':true,'layers':true,'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true})}');
+    print('WE_CUT_CANDIDATE_PARTIAL ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,'effect_cases':effectCases,'transition_cases':transitionCases,'platform_blur':true,'timed_lut':true,'denoise_quality':noiseReport,'proxy':true,'layers':true,'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true})}');
     // A smart-filter stall must identify the individual graph and must not
     // hide the independently verified timeline, mask and watermark stages.
     final smartCases=<String,SmartEditPlan>{
@@ -265,7 +329,7 @@ Future<void> checkCandidate() async {
     require(sha256.convert(await src.readAsBytes()).toString()==hash,'Original source changed');
     stage('validate_final_report');
     require(RegExp(r'^n?8\.1\.3(?:$|[-+ ])').hasMatch(nativeVersion),'Native FFmpeg version differs from AAR source notice: $nativeVersion');
-    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'native_ffmpeg_version':nativeVersion,'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
+    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'native_ffmpeg_version':nativeVersion,'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,'effect_cases':effectCases,'transition_cases':transitionCases,'platform_blur':true,'timed_lut':true,'denoise_quality':noiseReport,
       'proxy':true,'layers':true,'smart':true,'smart_cases':smartCases.keys.toList(),'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true})}');
     print('WE_CUT_CANDIDATE_PASS');
   } catch(error,stack) {

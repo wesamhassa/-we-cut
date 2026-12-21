@@ -10,6 +10,9 @@ KEYS = ("effect", "transition", "proxy", "layers", "smart", "timeline",
         "watermark", "lossless_mask", "person_composite", "source_unchanged")
 REPORT = json.dumps(dict(native_ffmpeg_version='n8.1.3',exports=[{}, {}], formats=[{}] * 8, benchmarks=[{}, {}],
                          implicit_quality=dict(target_kbps=667,ssim=.95),
+                         effect_cases=['cinematic','warm','cool','monochrome','vintage','saturate','light','contrast','sharp','blur','vignette','grain'],
+                         transition_cases=['cut','fade','black','white','wipeLeft','wipeRight','slideLeft','slideRight','circle','dissolve'],
+                         platform_blur=True,timed_lut=True,denoise_quality=dict(noisy_mse=20,denoised_mse=4),
                          smart_cases=['balance','denoise_silent','denoise_audio','sharpen','combined','stabilize_deflicker','chroma'],
                          **dict.fromkeys(KEYS, True)))
 STAGE = "WE_CUT_CANDIDATE_STAGE 13 native_transition.mp4"
