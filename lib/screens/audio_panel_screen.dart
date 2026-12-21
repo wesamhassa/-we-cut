@@ -1021,16 +1021,50 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       final player = AudioPlayer();
       try {
         await _player.pause();
-        await player.setFilePath(preview.path);
+        final original = _importedAudioFile!;
+        final processed = preview;
+        await player.setFilePath(original.path);
         if (!mounted) return;
-        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-          title: const Text('معاينة المؤثرات'),
-          content: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            IconButton(onPressed: () { player.play(); }, icon: const Icon(Icons.play_arrow)),
-            IconButton(onPressed: () { player.pause(); }, icon: const Icon(Icons.pause)),
+        bool after = false;
+        bool switching = false;
+        await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
+          title: const Text('مقارنة الصوت قبل المعالجة وبعدها'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Wrap(spacing: 8, children: [
+              for (final choice in [false, true])
+                ChoiceChip(label: Text(choice ? 'بعد المعالجة' : 'الأصل'), selected: after == choice, onSelected: switching || after == choice ? null : (_) async {
+                  refresh(() => switching = true);
+                  try {
+                    final pos = player.position;
+                    final wasPlaying = player.playing;
+                    await player.pause();
+                    await player.setFilePath((choice ? processed : original).path);
+                    final duration = player.duration ?? Duration.zero;
+                    await player.seek(pos > duration ? duration : pos);
+                    if (!ctx.mounted) return;
+                    refresh(() => after = choice);
+                    if (wasPlaying) unawaited(player.play());
+                  } catch (e) {
+                    if (mounted) _showError('تعذر تبديل المعاينة: $e');
+                  } finally {
+                    if (ctx.mounted) refresh(() => switching = false);
+                  }
+                }),
+            ]),
+            StreamBuilder<Duration>(stream: player.positionStream, builder: (context, snap) {
+              final max = (player.duration?.inMilliseconds ?? 1).clamp(1, 2147483647).toDouble();
+              return Slider(value: (snap.data?.inMilliseconds ?? 0).toDouble().clamp(0.0, max).toDouble(), max: max, onChanged: switching ? null : (v) => player.seek(Duration(milliseconds: v.round())));
+            }),
+            StreamBuilder<bool>(stream: player.playingStream, builder: (context, snap) => IconButton(
+              icon: Icon(snap.data == true ? Icons.pause : Icons.play_arrow),
+              onPressed: switching ? null : () async {
+                if (player.playing) { await player.pause(); }
+                else { if (player.processingState == ProcessingState.completed) await player.seek(Duration.zero); unawaited(player.play()); }
+              },
+            )),
           ]),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
-        ));
+          actions: [TextButton(onPressed: switching ? null : () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+        )));
       } finally { await player.dispose(); }
     } catch (e) {
       if (mounted) setState(() { _statusMessage = 'تعذرت المعاينة: $e'; _isError = true; });
@@ -1056,8 +1090,42 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     _scheduleLiveEffects();
   }
 
+  Future<void> _showSpectrogram() async {
+    final source = _importedAudioFile;
+    if (source == null || _isProcessing || _totalDuration <= Duration.zero) return;
+    final startMs = _trimRange.start.round().clamp(0, _totalDuration.inMilliseconds - 1).toInt();
+    final endMs = _trimRange.end.round().clamp(startMs + 1, _totalDuration.inMilliseconds).toInt();
+    final length = (endMs - startMs).clamp(1, 60000).toInt();
+    setState(() => _isProcessing = true);
+    File? image;
+    try {
+      image = await FFmpegService.audioSpectrogram(input: source.path, start: Duration(milliseconds: startMs), duration: Duration(milliseconds: length));
+      if (!mounted) return;
+      final rendered = image;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('الطيف الترددي'),
+        content: SizedBox(width: 600, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('من ${_formatDuration(Duration(milliseconds: startMs))} لمدة ${(length / 1000).toStringAsFixed(1)} ثانية'),
+          const Text('الألوان تمثل شدة الطاقة عبر الزمن والتردد.'),
+          const SizedBox(height: 8),
+          AspectRatio(aspectRatio: 960 / 360, child: InteractiveViewer(maxScale: 5, child: Image.file(rendered, fit: BoxFit.contain))),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+      ));
+    } catch (e) {
+      if (mounted) _showError('تعذر عرض الطيف: $e');
+    } finally {
+      if (image != null) { try { await image.delete(); } catch (_) {} }
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   Future<void> _openSpeechCleanup() async {
     if (_isProcessing || _importedAudioFile == null) return;
+    final selected = _trimRange;
+    final total = _totalDuration;
+    final canSelect = selected.start >= 0 && selected.end <= total.inMilliseconds && selected.end - selected.start >= 200 && (selected.start > 0 || selected.end < total.inMilliseconds);
+    bool selectedOnly = false;
     bool normalize = true;
     bool silence = false;
     bool noise = false;
@@ -1072,6 +1140,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
         title: const Text('تنقية التسجيل'),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (canSelect) SwitchListTile(title: const Text('الجزء المحدد فقط'), subtitle: Text('${_formatDuration(Duration(milliseconds: selected.start.round()))} — ${_formatDuration(Duration(milliseconds: selected.end.round()))}'), value: selectedOnly, onChanged: (v) => refresh(() { selectedOnly = v; if (v) silence = false; })),
           SwitchListTile(title: const Text('توحيد مستوى الصوت'), value: normalize, onChanged: (v) => refresh(() => normalize = v)),
           if (normalize) DropdownButtonFormField<int>(
             value: targetLufs,
@@ -1098,7 +1167,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
           SwitchListTile(title: const Text('محدد ذروة الصوت'), subtitle: const Text('سقف ذروة العينة -1.5 dBFS'), value: limiter, onChanged: (v) => refresh(() => limiter = v)),
           SwitchListTile(title: const Text('تقليل الضوضاء'), value: noise, onChanged: (v) => refresh(() => noise = v)),
           SwitchListTile(title: const Text('دخول وخروج تدريجي'), value: fade, onChanged: (v) => refresh(() => fade = v)),
-          SwitchListTile(title: const Text('اختصار فترات الصمت'), subtitle: const Text('يغير التوقيت؛ لا ينصح به للتلاوات أو النصوص المتزامنة.'), value: silence, onChanged: (v) => refresh(() => silence = v)),
+          SwitchListTile(title: const Text('اختصار فترات الصمت'), subtitle: const Text('يغير التوقيت؛ لا ينصح به للتلاوات أو النصوص المتزامنة.'), value: silence, onChanged: selectedOnly ? null : (v) => refresh(() => silence = v)),
           const Text('يُنشأ ملف جديد دون تعديل الأصل.'),
         ])),
         actions: [
@@ -1111,6 +1180,9 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     await _runAudioOperation(() => FFmpegService.cleanSpeech(
       input: _importedAudioFile!.path,
       normalize: normalize,
+      rangeStart: selectedOnly ? Duration(milliseconds: selected.start.round()) : null,
+      rangeEnd: selectedOnly ? Duration(milliseconds: selected.end.round()) : null,
+      sourceDuration: selectedOnly ? total : null,
       targetLufs: targetLufs,
       highPass: highPass,
       humHz: humHz,
@@ -1135,6 +1207,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
             for (final entry in const {'lecture': 'خطبة / درس', 'recitation': 'تلاوة', 'narration': 'تعليق صوتي', 'neutral': 'محايد'}.entries)
               ActionChip(label: Text(entry.value), onPressed: _isProcessing ? null : () => _applyVoicePreset(entry.key)),
           ]),
+          OutlinedButton.icon(onPressed: _isProcessing ? null : _showSpectrogram, icon: const Icon(Icons.bar_chart), label: const Text('عرض الطيف الترددي للجزء المحدد')),
           OutlinedButton.icon(onPressed: _isProcessing ? null : _openSpeechCleanup, icon: const Icon(Icons.auto_fix_high), label: const Text('تنقية التسجيل وتوحيد الصوت')),
           SwitchListTile(title: const Text('معاينة تلقائية أثناء الضبط'), subtitle: const Text('قد يستغرق تحديث الصوت وقتاً حسب طول الملف'), value: _liveEffects, onChanged: _isProcessing ? null : _toggleLiveEffects),
           Text('مستوى صوت التصدير: ${(_outputVolume * 100).round()}%'),
