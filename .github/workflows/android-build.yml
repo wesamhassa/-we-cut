@@ -167,6 +167,14 @@ jobs:
             dart run tests/recovery_check.dart
           fi
 
+      - name: Check multitrack timeline edits, sync and compositing
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/multitrack_timeline_check.dart --smoke
+          else
+            dart run tests/multitrack_timeline_check.dart
+          fi
+
       - name: Set up Python for real model inference
         uses: actions/setup-python@v5
         with:

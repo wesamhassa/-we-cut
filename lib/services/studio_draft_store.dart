@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'recovery_files.dart';
 
-enum StudioDraftKind {layers,smart,person}
+enum StudioDraftKind {layers,smart,person,timeline}
 
 Set<String> studioAssetPaths(StudioDraftKind kind,Map<String,dynamic> data){
   final paths=<String>{};
@@ -15,6 +15,9 @@ Set<String> studioAssetPaths(StudioDraftKind kind,Map<String,dynamic> data){
       break;
     case StudioDraftKind.smart:include(data['background']);break;
     case StudioDraftKind.person:include(data['image']);break;
+    case StudioDraftKind.timeline:
+      for(final c in (data['project'] as Map)['clips'] as List){include((c as Map)['file']);}
+      break;
   }
   return paths;
 }

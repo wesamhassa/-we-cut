@@ -7,6 +7,7 @@ import '../services/studio_draft_store.dart';
 import 'layer_studio_screen.dart';
 import 'person_isolation_screen.dart';
 import 'smart_studio_screen.dart';
+import 'timeline_studio_screen.dart';
 
 class RecoveryLibraryScreen extends StatefulWidget {
   const RecoveryLibraryScreen({super.key});
@@ -37,7 +38,7 @@ class _RecoveryLibraryState extends State<RecoveryLibraryScreen>{
     finally{if(mounted)setState(()=>_loading=false);}
   }
   String _kind(StudioDraftKind kind)=>switch(kind){
-    StudioDraftKind.layers=>'الطبقات والنصوص',StudioDraftKind.smart=>'المونتاج الذكي',StudioDraftKind.person=>'عزل الأشخاص'};
+    StudioDraftKind.layers=>'الطبقات والنصوص',StudioDraftKind.smart=>'المونتاج الذكي',StudioDraftKind.person=>'عزل الأشخاص',StudioDraftKind.timeline=>'الخط الزمني'};
   String _date(DateTime d){
     final t=d.toLocal();
     return '${t.year}-${t.month.toString().padLeft(2,'0')}-${t.day.toString().padLeft(2,'0')}  ${t.hour.toString().padLeft(2,'0')}:${t.minute.toString().padLeft(2,'0')}';
@@ -52,7 +53,8 @@ class _RecoveryLibraryState extends State<RecoveryLibraryScreen>{
     final Widget screen=switch(draft.kind){
       StudioDraftKind.layers=>LayerStudioScreen(source:source),
       StudioDraftKind.smart=>SmartStudioScreen(source:source),
-      StudioDraftKind.person=>PersonIsolationScreen(source:source)};
+      StudioDraftKind.person=>PersonIsolationScreen(source:source),
+      StudioDraftKind.timeline=>TimelineStudioScreen(source:source)};
     final output=await Navigator.push<File>(context,MaterialPageRoute(builder:(_)=>screen));
     if(!mounted)return;
     if(output!=null){Navigator.pop(context,output);}else{await _load();}

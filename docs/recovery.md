@@ -1,6 +1,6 @@
 # Local editing and processing recovery
 
-The video panel opens a recovery center even before importing a new video. It lists the latest draft for each source and studio (visual/audio layers and titles, smart editing, person isolation), plus unfinished isolation jobs with at least one recorded batch. Existing merge-project and transcript persistence are unchanged. Other editors do not yet use this draft system.
+The video panel opens a recovery center even before importing a new video. It lists the latest draft for each source and studio (visual/audio layers and titles, smart editing, person isolation, multitrack timeline), plus unfinished isolation jobs with at least one recorded batch. Existing merge-project and transcript persistence are unchanged. Other editors do not yet use this draft system.
 
 Drafts save after a short 350 ms debounce, when the application goes inactive/paused, when leaving a studio, and before starting a render. The write uses a flushed temporary file and atomic rename. It captures the settings, layer order, intervals, asset paths and source/asset size and modification time. These stamps detect ordinary changes but are not content hashes; moved, edited or missing assets must be restored before reopening an old draft. This is best-effort autosave, not a guarantee for a forced stop within the debounce window. One latest draft per source/studio, not a version history or media backup.
 

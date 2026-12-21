@@ -3,6 +3,7 @@ import 'effects_studio_screen.dart';
 import 'layer_studio_screen.dart';
 import 'smart_studio_screen.dart';
 import 'recovery_library_screen.dart';
+import 'timeline_studio_screen.dart';
 import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
@@ -674,6 +675,17 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     await _runVideoOperation(() async => result, 'تطبيق مكتبة المؤثرات');
   }
 
+  Future<void> _openTimelineStudio() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      TimelineStudioScreen(source: source)));
+    if (!mounted || result == null) return;
+    await _runVideoOperation(() async => result, 'المونتاج متعدد المسارات');
+  }
+
   Future<void> _openLayerStudio() async {
     final source = _importedVideoFile;
     if (source == null || _isProcessing || _isImporting) return;
@@ -1129,6 +1141,14 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               _buildImportPanel(),
               OutlinedButton.icon(onPressed:_isProcessing||_isImporting?null:_openRecoveryLibrary,icon:const Icon(Icons.folder_open),label:const Text('المشروعات والمسودات المستعادة')),
               _buildVideoPreviewPanel(),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FilledButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openTimelineStudio,
+                  icon: const Icon(Icons.view_timeline_outlined),
+                  label: const Text('الخط الزمني متعدد المسارات'),
+                ),
+              ),
               _buildTrimPanel(),
               _buildSubtitlePanel(),
               if (_importedVideoFile != null) Padding(

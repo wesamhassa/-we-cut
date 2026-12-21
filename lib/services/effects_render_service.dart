@@ -16,6 +16,7 @@ import 'pro_export_service.dart';
 import 'person_isolation_plan.dart';
 import 'person_mask_bridge.dart';
 import 'person_checkpoint_store.dart';
+import 'multitrack_timeline.dart';
 
 /// Optional capability probe. Null means this native build did not report its
 /// filters; actual execution still validates the outcome and reports errors.
@@ -52,6 +53,15 @@ class EffectsRenderJob {
   Future<File> effects(VideoEffectPlan plan, void Function(double) progress) {
     plan.validate();
     return _render(plan.arguments,plan.durationMs,plan.previewStartMs!=null,progress);
+  }
+
+  Future<File> timeline(TimelineRenderPlan plan,void Function(double) progress) async {
+    plan.validate();
+    for(final path in plan.project.clips.map((c)=>c.file).toSet()){
+      final file=File(path);
+      if(!await file.exists()||await file.length()==0)throw StateError('ملف من ملفات المشروع مفقود.');
+    }
+    return _render(plan.arguments,plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
   }
 
   Future<File> layers(LayerRenderPlan plan, void Function(double) progress) {
