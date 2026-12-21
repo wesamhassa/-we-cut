@@ -9,13 +9,25 @@ class HybridExportPolicy {
     return android && plan.video && plan.format == 'mp4' &&
         plan.videoKbps > 0 && plan.durationMs >= 1000 &&
         !plan.selection && plan.startMs == 0 &&
-        plan.maxEdge == 0 && plan.fps == 0;
+        plan.fps == 0;
   }
 
   static bool validOutput(ProExportPlan plan, {required int durationMs,
       required bool hasVideo, required bool hasAudio}) =>
       hasVideo && plan.hasAudio == hasAudio &&
       (durationMs-plan.durationMs).abs() <= (plan.durationMs ~/ 100 > 350 ? plan.durationMs ~/ 100 : 350);
+
+  /// Independent output validation for the reference software route.
+  /// Audio extraction from a video can legitimately have a different duration.
+  static bool validSoftwareOutput(ProExportPlan plan, {required int durationMs,
+      required bool hasVideo, required bool hasAudio}) {
+    if (durationMs <= 0 || hasVideo != plan.video ||
+        hasAudio != (plan.video ? plan.hasAudio : true)) return false;
+    if (!plan.video && !plan.selection) return true;
+    final tolerance = plan.durationMs < 1000 ? 150 :
+        (plan.durationMs ~/ 50 > 500 ? plan.durationMs ~/ 50 : 500);
+    return (durationMs - plan.durationMs).abs() <= tolerance;
+  }
 
   static double nativeProgress(int percent) => percent.clamp(0,100) / 100 * .9;
   static double fallbackProgress(double base, double ratio) =>

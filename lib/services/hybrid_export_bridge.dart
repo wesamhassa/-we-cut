@@ -22,7 +22,7 @@ class HybridExportBridge {
     try {
       final future=_channel.invokeMapMethod<String,dynamic>('start',{
         'id':id,'input':input,'output':output,'durationMs':plan.durationMs,
-        'hasAudio':plan.hasAudio,'videoKbps':plan.videoKbps,'audioKbps':plan.audioKbps,
+        'maxEdge':plan.maxEdge,'hasAudio':plan.hasAudio,'videoKbps':plan.videoKbps,'audioKbps':plan.audioKbps,
       });
       timer=Timer.periodic(const Duration(milliseconds:350),(_) async {
         if(finished||_cancelled||polling)return;

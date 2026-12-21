@@ -11,6 +11,8 @@ import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -28,7 +30,7 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Conservative hardware fast path for whole, original-size SDR MP4 exports.
+ * Conservative hardware fast path for whole, optionally downscaled SDR MP4 exports.
  * Each request owns its output and exactly one Transformer. Unsupported
  * devices, media, or changed output properties go back to the original engine.
  */
@@ -43,7 +45,7 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
                                 val audioMime: String?, val fps: Int?)
     private data class Job(val id: String, val input: File, val output: File,
                            val durationMs: Long, val audio: Boolean,
-                           val videoKbps: Int, val audioKbps: Int,
+                           val videoKbps: Int, val audioKbps: Int, val maxEdge: Int,
                            val reply: MethodChannel.Result,
                            var transformer: Transformer? = null, var startedMs: Long = 0L)
 
@@ -137,6 +139,16 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
         return MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { it.name == name && it.isEncoder && it.isHardwareAccelerated }
     }
 
+    // Bound the long edge without upscaling, with even encoder dimensions.
+    private fun targetSize(meta: Metadata, edge: Int): Metadata {
+        if (edge == 0 || max(meta.width, meta.height) <= edge) return meta
+        fun even(value: Int): Int = value / 2 * 2
+        val width = even((meta.width.toLong() * edge / max(meta.width, meta.height)).toInt())
+        val height = even((meta.height.toLong() * edge / max(meta.width, meta.height)).toInt())
+        require(width >= 2 && height >= 2)
+        return meta.copy(width = width, height = height)
+    }
+
     private fun start(call: MethodCall, result: MethodChannel.Result) {
         if (active != null || Build.VERSION.SDK_INT < 29) {
             result.success(mapOf("status" to "fallback")); return
@@ -149,15 +161,17 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
         val audioKbps = requireNotNull(call.argument<Int>("audioKbps"))
         val duration = requireNotNull(call.argument<Number>("durationMs")).toLong()
         val audio = requireNotNull(call.argument<Boolean>("hasAudio"))
+        val edge = requireNotNull(call.argument<Int>("maxEdge"))
+        require(edge in listOf(0,854,1280,1920,3840))
         require(input != output && videoKbps in 150..30000 && audioKbps in listOf(96,128,192,256,320) && duration >= 1000)
-        val job = Job(id, input, output, duration, audio, videoKbps, audioKbps, result)
+        val job = Job(id, input, output, duration, audio, videoKbps, audioKbps, edge, result)
         active = job
         Thread {
             val inspected = runCatching {
                 val meta = readMetadata(input)
                 require(meta.videoMime == MimeTypes.VIDEO_H264 && meta.audio == audio &&
                     abs(meta.durationMs - duration) <= max(350L, duration / 100) &&
-                    hardwareSuitable(meta, videoKbps * 1000))
+                    hardwareSuitable(targetSize(meta, edge), videoKbps * 1000))
                 meta
             }.getOrNull()
             handler.post {
@@ -176,7 +190,13 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
                 .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(job.videoKbps * 1000).build())
                 .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(job.audioKbps * 1000).build())
                 .build()
-            val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(job.input))).build()
+            val target = targetSize(meta, job.maxEdge)
+            val itemBuilder = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(job.input)))
+            if (target.width != meta.width || target.height != meta.height) {
+                itemBuilder.setEffects(Effects(emptyList(), listOf(
+                    Presentation.createForWidthAndHeight(target.width, target.height, Presentation.LAYOUT_SCALE_TO_FIT))))
+            }
+            val item = itemBuilder.build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -190,7 +210,7 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
                                 val actual = readMetadata(job.output)
                                 val elapsed = android.os.SystemClock.elapsedRealtime() - job.startedMs
                                 require(actualHardware(exportResult.videoEncoderName))
-                                require(actual.width == meta.width && actual.height == meta.height &&
+                                require(actual.width == target.width && actual.height == target.height &&
                                     actual.videoMime == MimeTypes.VIDEO_H264 && actual.audio == job.audio)
                                 require(!actual.audio || actual.audioMime == MimeTypes.AUDIO_AAC)
                                 require(abs(actual.durationMs - meta.durationMs) <= max(350L, meta.durationMs / 100))

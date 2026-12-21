@@ -29,6 +29,9 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
   ProExportJob? _job;
   File? _result;
   int? _resultBytes;
+  String _resultEngine = '';
+  Duration _resultElapsed = Duration.zero;
+  bool _allowHardware = true;
   bool _loading = true, _busy = false, _encoding = false, _cancelPending = false;
   bool _selection = false, _error = false;
   double _progress = 0;
@@ -47,7 +50,7 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
       if (widget.video ? !media.hasVideo : !media.hasAudio) {
         throw Exception('لا يحتوي الملف على المسار المطلوب.');
       }
-      if (mounted) setState(() => _media = media);
+      if (mounted) setState(() { _media = media; _error = false; _status = ''; });
     } catch (e) {
       if (mounted) setState(() { _error = true; _status = '$e'; });
     } finally {
@@ -59,7 +62,7 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
     final media = _media;
     final start = widget.selectionStartMs, end = widget.selectionEndMs;
     return media != null && start != null && end != null &&
-      start >= 0 && end - start >= 200 && end <= media.durationMs + 100 &&
+      start >= 0 && end.clamp(0, media.durationMs).toInt() - start >= 200 && end <= media.durationMs + 100 &&
       (start > 0 || end < media.durationMs - 100);
   }
 
@@ -98,16 +101,20 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
         return;
       }
       if (!mounted) return;
-      final job = ProExportJob();
+      final job = ProExportJob(allowHardware: _allowHardware);
       _job = job;
-      setState(() { _result = null; _resultBytes = null; _encoding = true; _status = 'جاري ترميز الملف…'; });
+      setState(() { _encoding = true; _status = 'جاري ترميز الملف…'; });
       final file = await job.run(widget.source, plan, (fraction) {
-        if (mounted) setState(() => _progress = fraction);
+        if (mounted && ((fraction * 100).floor() > (_progress * 100).floor() || fraction == 1)) {
+          setState(() => _progress = fraction);
+        }
       });
       final bytes = await file.length();
       if (!mounted) return;
       setState(() {
         _result = file; _resultBytes = bytes; _encoding = false;
+        _resultEngine = job.engine == 'media3' ? 'تسريع الجهاز (Media3)' : job.hardwareAttempted ? 'FFmpeg (المسار الاحتياطي)' : 'FFmpeg';
+        _resultElapsed = job.elapsed;
         _progress = 1; _status = 'تم الترميز؛ جاري حفظ الملف…';
       });
       await _saveResult();
@@ -233,6 +240,15 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
               if (!variableAudio && _media!.hasAudio)
                 _choice<int>('معدل بيانات الصوت', _audioKbps,
                   const {96: '96 kbps', 128: '128 kbps', 192: '192 kbps', 256: '256 kbps', 320: '320 kbps'}, (v) => _audioKbps = v),
+              if (widget.video && Platform.isAndroid)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('التسريع التلقائي للجهاز'),
+                  subtitle: Text(_allowHardware
+                    ? 'عند توافق MP4 ومعدل البيانات المحدد وإعدادات المصدر.'
+                    : 'المحرك البرمجي فقط (للمقارنة والتوافق).'),
+                  value: _allowHardware,
+                  onChanged: _busy ? null : (v) => setState(() => _allowHardware = v)),
               Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(estimate == null ? 'الحجم: يتحدد عند الترميز'
@@ -250,7 +266,7 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
                 icon: const Icon(Icons.ios_share_rounded), label: const Text('بدء التصدير')),
               if (_busy) ...[
                 const SizedBox(height: 12),
-                LinearProgressIndicator(value: _encoding ? _progress : null),
+                LinearProgressIndicator(value: _encoding ? _progress : null, semanticsLabel: 'تقدم التصدير'),
                 if (_encoding) Text('${(_progress * 100).floor()}% — ترميز الملف'),
                 if (_encoding) OutlinedButton.icon(onPressed: _cancelPending ? null : _cancel,
                   icon: const Icon(Icons.cancel_outlined), label: const Text('إلغاء التصدير')),
@@ -259,9 +275,13 @@ class _ProfessionalExportScreenState extends State<ProfessionalExportScreen> {
             ],
             if (_status.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(_status, style: TextStyle(color: _error ? Theme.of(context).colorScheme.error : null))),
+            if (_media == null && !_loading) OutlinedButton.icon(onPressed: () {
+              setState(() { _loading = true; _status = ''; _error = false; });
+              _probe();
+            }, icon: const Icon(Icons.refresh), label: const Text('إعادة قراءة المصدر')),
             if (_result != null && _resultBytes != null) ...[
               Card(child: ListTile(leading: const Icon(Icons.check_circle_outline),
-                title: Text(p.basename(_result!.path)), subtitle: Text('الحجم الفعلي: ${_mb(_resultBytes!)}'))),
+                title: Text('آخر ملف تم تصديره بنجاح'), subtitle: Text('${p.basename(_result!.path)}\nالحجم الفعلي: ${_mb(_resultBytes!)}\nالمحرك: $_resultEngine • الزمن: ${(_resultElapsed.inMilliseconds / 1000).toStringAsFixed(1)} ثانية'))),
               OutlinedButton.icon(onPressed: _busy ? null : () async {
                 setState(() => _busy = true);
                 try { await _saveResult(); } finally { if (mounted) setState(() => _busy = false); }

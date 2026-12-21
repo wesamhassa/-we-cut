@@ -16,7 +16,14 @@ Future<void> main()async{
   check(!eligible(plan(format:'mov'))&&!eligible(plan(format:'mkv')),'Other video containers preserved');
   check(!eligible(plan(video:false,format:'mp3')),'Audio formats preserved');
   check(!eligible(plan(selection:true,start:1000)),'Accurate range stays in FFmpeg');
-  check(!eligible(plan(fps:30))&&!eligible(plan(edge:1280)),'FPS/resolution settings preserved');
+  check(!eligible(plan(fps:30)),'Forced FPS remains in FFmpeg');
+  check(eligible(plan(edge:1280)) && eligible(plan(edge:854)),'Bounded downscale can use native route');
+  check(!eligible(plan(selection:true,start:1000,edge:854)),'Trim plus scale stays software');
+  check(HybridExportPolicy.validSoftwareOutput(plan(),durationMs:5100,hasVideo:true,hasAudio:true),'Software video accepted');
+  check(!HybridExportPolicy.validSoftwareOutput(plan(),durationMs:5000,hasVideo:true,hasAudio:false),'Software missing audio rejected');
+  check(!HybridExportPolicy.validSoftwareOutput(plan(),durationMs:3000,hasVideo:true,hasAudio:true),'Truncated software output rejected');
+  check(HybridExportPolicy.validSoftwareOutput(plan(video:false,format:'mp3'),durationMs:4000,hasVideo:false,hasAudio:true),'Independent audio extraction duration allowed');
+  check(!HybridExportPolicy.validSoftwareOutput(plan(video:false,format:'mp3'),durationMs:5000,hasVideo:true,hasAudio:true),'Unexpected video rejected');
   check(!eligible(plan(duration:500)),'Avoid startup overhead on very short videos');
   check(HybridExportPolicy.validOutput(plan(),durationMs:5050,hasVideo:true,hasAudio:true),'Valid output');
   check(!HybridExportPolicy.validOutput(plan(),durationMs:4000,hasVideo:true,hasAudio:true),'Wrong duration rejected');

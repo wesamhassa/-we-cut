@@ -45,6 +45,11 @@ class ProExportCancelled implements Exception {
 
 /// Each controller owns exactly one native session; never cancels other edits.
 class ProExportJob {
+  ProExportJob({this.allowHardware = true});
+  final bool allowHardware;
+  bool hardwareAttempted = false;
+  final Stopwatch _clock = Stopwatch();
+  Duration get elapsed => _clock.elapsed;
   int? _sessionId;
   HybridExportBridge? _native;
   String engine = 'ffmpeg';
@@ -96,6 +101,7 @@ class ProExportJob {
   Future<File> run(File input, ProExportPlan plan, void Function(double) progress) async {
     if (_started) throw StateError('Export already started');
     _started = true;
+    _clock.start();
     File? output;
     final guard=RenderResourceGuard(PersonMaskBridge.deviceStatus);
     try {
@@ -114,7 +120,8 @@ class ProExportJob {
       output = File(p.join(directory.path,
           'WE_CUT_${DateTime.now().microsecondsSinceEpoch}.${plan.format}'));
       var last = 0.0;
-      if (HybridExportPolicy.eligible(plan,android:Platform.isAndroid)) {
+      if (allowHardware && HybridExportPolicy.eligible(plan,android:Platform.isAndroid)) {
+        hardwareAttempted = true;
         final native=HybridExportBridge('export_${DateTime.now().microsecondsSinceEpoch}');
         _native=native;
         bool ok=false;
@@ -173,8 +180,12 @@ class ProExportJob {
       }
       // Media validation precedes exposing a successful output.
       final result = await ProExportMedia.probe(output);
-      if (plan.video ? !result.hasVideo : !result.hasAudio) {
-        throw Exception('الملف الناتج لا يحتوي على المسار المطلوب.');
+      if (!HybridExportPolicy.validSoftwareOutput(plan,durationMs:result.durationMs,
+          hasVideo:result.hasVideo,hasAudio:result.hasAudio)) {
+        throw Exception('الملف الناتج لا يطابق المسارات أو المدة المطلوبة.');
+      }
+      if (['mp4','mov','m4a'].contains(plan.format) && !await Mp4Layout.isFastStart(output)) {
+        throw Exception('تعذر التحقق من تهيئة التشغيل السريع للملف.');
       }
       guard.check();
       if (_cancelled) throw const ProExportCancelled();
@@ -187,6 +198,7 @@ class ProExportJob {
       }
       rethrow;
     } finally {
+      _clock.stop();
       guard.close();
       _finished = true;
       _sessionId = null;

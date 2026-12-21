@@ -1,7 +1,7 @@
 # Hybrid Media3 / FFmpeg export and ABI packaging — development
 
 ## Scope and safety
-- Native Android hardware route is restricted to original-size, original-FPS,
+- Native Android hardware route is restricted to original-FPS, bounded-size (without upscaling),
   whole MP4 video exports using an explicit bitrate (not CRF). Android API 29+
   is required for reliable hardware encoder classification. It checks file
   paths, supported encoder dimensions/rate, SDR AVC input (no rotation, no HDR),
@@ -10,7 +10,7 @@
   and stream presence; non-fast-start MP4 is remuxed without re-encoding before
   publication. Cancellation and resource guards are per job.
 - The existing FFmpeg export path remains an automatic fallback for unsupported
-  devices/files, all other formats, ranges, resizing, frame-rate adjustments,
+  devices/files, all other formats, ranges, incompatible resizing, frame-rate adjustments,
   CRF, advanced graph/effect/layer/timeline processing, and failed native output.
   No editing functions were removed. The accelerated path does not yet cover
   the general multi-track editor or every export mode.
@@ -18,6 +18,18 @@
   speed until device tests. The full native FFmpeg GPL variant is still
   present to preserve features; Media3 architecture is a step toward migration,
   not GPL clearance. The release compliance gate remains pending.
+
+## Development quality improvements
+- Whole compatible SDR MP4 exports may now use Media3 at a bounded long edge,
+  with even dimensions, hardware capability and output verification; accurate
+  selections remain in FFmpeg.
+- The export screen allows automatic acceleration or software-only comparison
+  and shows the successful engine, total encoding/validation time and size.
+  Prior completed output remains available if a retry fails.
+- Software exports verify expected stream layout, applicable duration and
+  MP4/MOV/M4A fast-start layout before exposing success.
+- Structural validation does not prove identical visual quality. Real device
+  tests and distribution review are still required.
 
 ## Reproducible build and delivery
 Previous verified universal build 50820623547: 252.5 MB, 120 Dart packages,

@@ -1,0 +1,109 @@
+name: Experimental LGPL engine candidate
+on:
+  push:
+    branches: [design/modern-we-cut-ui]
+    paths:
+      - 'scripts/lgpl_candidate.py'
+      - '.github/workflows/lgpl-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check-candidate:
+    if: github.ref == 'refs/heads/design/modern-we-cut-ui'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Generate Android platform files
+        run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
+
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
+
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
+      - name: Resolve isolated candidate dependency
+        run: |
+          python3 scripts/lgpl_candidate.py --prepare .
+          flutter pub get
+          flutter pub deps --json > "$RUNNER_TEMP/candidate-deps.json"
+          python3 - "$RUNNER_TEMP/candidate-deps.json" <<'PY'
+          import json, sys
+          data = {p['name']:p['version'] for p in json.load(open(sys.argv[1]))['packages']}
+          assert data['ffmpeg_kit_flutter_new_full'] == '3.0.0'
+          assert 'ffmpeg_kit_flutter_new' not in data
+          PY
+          sha256sum pubspec.lock
+      - name: Check Dart API compatibility (not codec parity)
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Compile isolated ARM64 candidate locally
+        run: flutter build apk --release --target-platform android-arm64 --no-pub
+      - name: Check native candidate evidence and 16 KiB alignment
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          python3 scripts/lgpl_candidate.py --audit "$apk"
+          python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a
+      - name: Remove isolated build output
+        if: always()
+        run: rm -rf build/app/outputs/flutter-apk

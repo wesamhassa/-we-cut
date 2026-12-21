@@ -125,6 +125,7 @@ jobs:
         run: |
           python3 tests/dependency_inventory_check.py
           python3 tests/split_package_check.py
+          python3 tests/lgpl_candidate_check.py
           flutter pub deps --json > "$RUNNER_TEMP/wecut-dart-deps.json"
           python3 - "$RUNNER_TEMP/wecut-dart-deps.json" <<'PY'
           import json, sys
