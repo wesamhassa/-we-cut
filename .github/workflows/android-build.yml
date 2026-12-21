@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      final_release:
+        description: 'Approved final APK only'
+        type: boolean
+        default: false
+        required: true
 
 jobs:
   build:
@@ -98,6 +104,7 @@ jobs:
         run: flutter build apk --release
 
       - name: Upload APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.final_release == true }}
         uses: actions/upload-artifact@v4
         with:
           name: we-cut-release-apk
