@@ -247,3 +247,27 @@ assets and compare exact native, assets and DEX payloads; candidate
 runtime is exercised using compact x86_64 packaging. No APK upload.
 Adoption, physical-device verification and distribution approval
 remain blocked pending evidence.
+
+### Compact candidate result and complete QA evidence (2026-12-21)
+
+[Run 50885696891](https://github.com/wesamhassa/-we-cut/actions/runs/50885696891/job/157068608300)
+verified the same AAR SHA-256, nine exact matching FFmpeg libraries
+and all 72 packaged notices in standard ARM64, compact ARM64 and compact
+x86_64 APKs. The compact ARM64 package is 37,719,187 bytes, including
+notices; size comparison matched all 126 native/assets/DEX entries
+and 15 native libraries (SHA-256), and verified 16 KiB alignment.
+The candidate graph passed through the last smart chroma decode and
+reached stage 138, final report validation. CI received the pass marker
+but parsed only 1,000 characters of its JSON and failed with
+JSONDecodeError. Observed first two exports' SSIM were 0.9919865 and
+0.9966449; the first direct 720p benchmark reported 0.9948924. These
+are partial emulator data, not an accepted complete result.
+
+The report is now transferred via the private debug-app file, SHA-256
+checked, and validated with explicit metric and exact coverage assertions.
+A new candidate visual entrypoint uses the selected H.264 encoder for
+fixtures and confirms that the actual UI/export path works with compact
+LGPL-candidate packaging. Both QA variants are built and installed in
+the isolated runner. Only screenshots and report may be archived;
+no APK is eligible for artifact publication. The source/relinking,
+patent/distribution and real-device gates remain pending.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-apk=build/app/outputs/flutter-apk/app-x86_64-debug.apk
+apk="${WE_CUT_QA_APK:-build/app/outputs/flutter-apk/app-x86_64-debug.apk}"
+expected_encoder="${WE_CUT_QA_ENCODER:-libx264}"
+case "$expected_encoder" in libx264|libopenh264) ;; *) echo "Unknown expected encoder" >&2; exit 2;; esac
 test -s "$apk"
 adb wait-for-device
 adb shell settings put system screen_off_timeout 600000
@@ -18,6 +20,9 @@ if [[ -n "$code_path" ]]; then
   echo "WE_CUT_CODE_DIRECTORY_KIB"
   adb shell run-as com.wecut.we_cut du -sk "$code_path" || true
 fi
+adb shell am force-stop com.wecut.we_cut
+# Do not accidentally reuse evidence from a separately installed QA entrypoint.
+adb shell run-as com.wecut.we_cut rm -f app_flutter/WE_CUT/qa/report.json app_flutter/WE_CUT/qa/arabic-frame.png app_flutter/WE_CUT/qa/watermark-frame.png
 adb logcat -c
 adb shell am start -W -n com.wecut.we_cut/.MainActivity
 mkdir -p qa-evidence
@@ -42,12 +47,13 @@ for name in report.json arabic-frame.png watermark-frame.png; do
   adb exec-out run-as com.wecut.we_cut cat "app_flutter/WE_CUT/qa/$name" > "qa-evidence/$name"
   test -s "qa-evidence/$name"
 done
-python3 - <<'PY'
-import json
+WE_CUT_QA_ENCODER="$expected_encoder" python3 - <<'PY'
+import json,os
 from pathlib import Path
 report=json.loads(Path("qa-evidence/report.json").read_text())
 assert report["status"]=="passed" and len(report["exports"])==4
-assert report["arabic_text_aspect"]
+assert report["encoder"]==os.environ["WE_CUT_QA_ENCODER"]
+assert all(report[k] is True for k in ("arabic_text_aspect","arabic_text_overlay","clean_output","pre_cancellation","source_unchanged"))
 assert len(report["benchmarks"])==2
 assert len(report["hybrid_benchmarks"])==4
 assert {(r["height"], r["auto"]) for r in report["hybrid_benchmarks"]} == {(720,False),(720,True),(1080,False),(1080,True)}
@@ -57,7 +63,7 @@ for row in report["hybrid_benchmarks"]:
     assert row["engine"] in ("ffmpeg","media3")
     if not row["auto"]: assert row["engine"]=="ffmpeg"
 for row in report["benchmarks"]:
-    assert row["frames"]>=119 and row["ssim"]>=.85
+    assert row["codec"]==os.environ["WE_CUT_QA_ENCODER"] and 119<=row["frames"]<=121 and row["ssim"]>=.85
 for row in report["exports"]:
     assert len(row["watermark_ink"])==3 and min(row["watermark_ink"])>10
 for p in Path("qa-evidence").glob("*.png"):

@@ -329,9 +329,25 @@ Future<void> checkCandidate() async {
     require(sha256.convert(await src.readAsBytes()).toString()==hash,'Original source changed');
     stage('validate_final_report');
     require(RegExp(r'^n?8\.1\.3(?:$|[-+ ])').hasMatch(nativeVersion),'Native FFmpeg version differs from AAR source notice: $nativeVersion');
-    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'native_ffmpeg_version':nativeVersion,'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,'effect_cases':effectCases,'transition_cases':transitionCases,'platform_blur':true,'timed_lut':true,'denoise_quality':noiseReport,
-      'proxy':true,'layers':true,'smart':true,'smart_cases':smartCases.keys.toList(),'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true})}');
-    print('WE_CUT_CANDIDATE_PASS');
+    // Android logcat clips long Flutter log messages. Publish a complete,
+    // atomically written QA-only file and a short integrity marker instead.
+    final report=<String,Object>{
+      'schema':1,'status':'passed','native_ffmpeg_version':nativeVersion,
+      'filter_count':available.length,'filter_inventory_verified':true,
+      'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,
+      'effect':true,'transition':true,'effect_cases':effectCases,'transition_cases':transitionCases,
+      'platform_blur':true,'timed_lut':true,'denoise_quality':noiseReport,
+      'proxy':true,'layers':true,'smart':true,'smart_cases':smartCases.keys.toList(),
+      'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true,
+    };
+    await dir.delete(recursive:true);
+    cleanup=null;
+    final reportFile=File('${root.path}/wecut_candidate_qa_report.json');
+    final tempFile=File('${reportFile.path}.tmp');
+    final bytes=utf8.encode(jsonEncode(report));
+    await tempFile.writeAsBytes(bytes,flush:true);
+    await tempFile.rename(reportFile.path);
+    print('WE_CUT_CANDIDATE_PASS ${sha256.convert(bytes)}');
   } catch(error,stack) {
     print('WE_CUT_CANDIDATE_FAIL stage=$_previousStage error=$error');
     debugPrint('$stack');

@@ -155,3 +155,16 @@ approval flags: source/relinking, redistribution/patent review and
 four unresolved Maven POM declarations remain open. The candidate
 runtime failed on a GPL-dependent filter; this is a functionality
 blocker, not proof of license noncompliance or compliance.
+
+### Candidate size and provenance follow-up (2026-12-21)
+
+Run 50885696891 independently reproduced the exact FFmpeg AAR identity
+and verified 72 bundled notices and nine identical FFmpeg native files
+per ABI in all three inspected candidate packages. The compact ARM64
+package (37,719,187 bytes) passed native alignment and identical payload
+comparison against the uncompressed candidate. The final runtime
+JSON was truncated in logcat; CI status was failure despite the pass
+marker. The replacement evidence transport validates the complete
+report by SHA-256, without uploading APKs or changing approval flags.
+The reduced size and upstream source/notice evidence are not a legal
+or physical-device release approval.

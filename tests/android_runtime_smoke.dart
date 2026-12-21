@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../lib/main.dart' as app;
 import '../lib/screens/professional_export_screen.dart';
 import '../lib/services/ffmpeg_service.dart';
+import '../lib/services/h264_encoder_policy.dart';
 import '../lib/services/pro_export_plan.dart';
 import '../lib/services/pro_export_service.dart';
 
@@ -77,7 +78,7 @@ Future<void> _check() async {
       final source=File('${dir.path}/source_$w.mp4');
       await ffmpeg(['-f','lavfi','-i','color=black:s=${w}x$h:r=25:d=2.4',
         '-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=2.4',
-        '-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-threads','2',source.path]);
+        if(H264EncoderPolicy.candidate)...H264EncoderPolicy.arguments(crf:18,maxEdge:w>h?w:h,fps:25)else...['-c:v','libx264'],'-pix_fmt','yuv420p','-c:a','aac','-threads','2',source.path]);
       final hash=sha256.convert(await source.readAsBytes());
       final media=await ProExportMedia.probe(source);
       require(media.hasAudio&&media.hasVideo,'Synthetic fixture tracks');
@@ -135,7 +136,7 @@ Future<void> _check() async {
     final benchmarks=await runEncodeBenchmark(dir,ffmpeg);
     final hybridBenchmarks=await runHybridRouteBenchmark(dir,ffmpeg);
     await File('${dir.path}/report.json').writeAsString(const JsonEncoder.withIndent('  ').convert({
-      'status':'passed','environment':'Android runtime; emulator timings are not physical-device benchmarks',
+      'status':'passed','encoder':H264EncoderPolicy.name,'environment':'Android runtime; emulator timings are not physical-device benchmarks',
       'exports':rows,'benchmarks':benchmarks,'hybrid_benchmarks':hybridBenchmarks,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'arabic_text_aspect':true,'source_unchanged':true
     }),flush:true);
     debugPrint('WE_CUT_QA_PASS');

@@ -206,3 +206,32 @@ The installed code directory size was not readable. Estimated compact
 APK plus extracted native payload is 117,333,147 bytes, not a measured
 phone footprint. Compact is the preferred download-size candidate
 pending final engine approval and physical ARM64 runtime checks.
+
+### Smaller candidate build and final report transport (2026-12-21)
+
+[Candidate build 50885696891](https://github.com/wesamhassa/-we-cut/actions/runs/50885696891/job/157068608300)
+measured signed development ARM64 candidate APK 79,600,235 bytes
+standard versus 37,719,187 bytes compact (52.614% download reduction).
+All 15 native libraries and 126 native/asset/DEX payload entries matched
+by SHA-256; the strict 16 KiB package checks passed, and all 72 exact
+FFmpeg AAR notice files remained packaged. The estimated compact APK plus
+extracted native payload is 113,778,203 bytes (not measured device use).
+The corresponding stable [build 50885696841](https://github.com/wesamhassa/-we-cut/actions/runs/50885696841)
+measured 39,151,719 bytes compact, and both x86_64 stable runtime variants
+[50885696892](https://github.com/wesamhassa/-we-cut/actions/runs/50885696892)
+passed again. The candidate reached final report validation but the
+logcat report was truncated at 1,000 characters, raising a JSON parse
+error in CI after the test's pass marker. Do not mark that workflow
+successful or infer missing metrics from the truncated JSON.
+
+The candidate now writes a flushed and atomically renamed private JSON
+report, with a short SHA-256 marker. Runner clears stale reports, retrieves
+the file using run-as on the isolated debug APK, verifies its digest
+and validates all required metrics/feature sets. Local watchdog fixtures
+cover a report larger than 4 KiB, integrity, syntax, missing cases,
+retrieval failure and timeouts. A second separately built compressed
+candidate test APK exercises the real home/export UI, Arabic overlays,
+landscape/portrait watermark, cancellation, 720p/1080p route comparisons
+and audio/frames, with only visual evidence eligible for artifact upload.
+Both APKs are removed from runner output; physical ARM device QA and
+distribution approval remain required.

@@ -34,6 +34,13 @@ on:
       - 'tests/h264_encoder_policy_check.dart'
       - 'tests/android_candidate_smoke.dart'
       - 'scripts/run_android_candidate_qa.sh'
+      - 'scripts/validate_android_candidate_report.py'
+      - 'scripts/run_android_runtime_qa.sh'
+      - 'tests/android_runtime_smoke.dart'
+      - 'lib/main.dart'
+      - 'lib/screens/home_screen.dart'
+      - 'lib/screens/professional_export_screen.dart'
+      - 'lib/services/text_overlay_geometry.dart'
       - 'tests/candidate_watchdog_check.py'
       - '.github/workflows/lgpl-candidate.yml'
   workflow_dispatch:
@@ -180,6 +187,16 @@ jobs:
         run: |
           python3 scripts/package_size_experiment.py build/app/outputs/flutter-apk/app-x86_64-debug.apk --abi x86_64 --verify-mode compact
           python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk build/app/outputs/flutter-apk/app-x86_64-debug.apk --require-notices
+      - name: Build and audit separate compact candidate visual QA entrypoint
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-x86_64-debug.apk
+          cp "$apk" "$RUNNER_TEMP/wecut-candidate-engine-qa.apk"
+          flutter build apk --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_runtime_smoke.dart --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 scripts/package_size_experiment.py "$apk" --abi x86_64 --verify-mode compact
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk "$apk" --require-notices
+          mv "$apk" "$RUNNER_TEMP/wecut-candidate-visual-qa.apk"
+          mv "$RUNNER_TEMP/wecut-candidate-engine-qa.apk" "$apk"
       - name: Enable KVM on runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -198,7 +215,21 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash scripts/run_android_candidate_qa.sh
+          script: |
+            bash scripts/run_android_candidate_qa.sh
+            WE_CUT_QA_APK="$RUNNER_TEMP/wecut-candidate-visual-qa.apk" WE_CUT_QA_ENCODER=libopenh264 bash scripts/run_android_runtime_qa.sh
+      - name: Archive only candidate visual evidence (never APK)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: we-cut-candidate-visual-qa
+          path: |
+            qa-evidence/home.png
+            qa-evidence/export.png
+            qa-evidence/arabic-frame.png
+            qa-evidence/watermark-frame.png
+            qa-evidence/report.json
+          if-no-files-found: error
       - name: Audit exact candidate AAR and Maven license metadata
         if: ${{ !cancelled() }}
         run: |
@@ -207,4 +238,6 @@ jobs:
           python3 scripts/audit_android_licenses.py --graph "$RUNNER_TEMP/candidate-gradle-deps.txt" --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --expected com.antonkarpenko:ffmpeg-kit-full:2.3.0 --require-notices
       - name: Remove isolated build output
         if: always()
-        run: rm -rf build/app/outputs/flutter-apk
+        run: |
+          rm -rf build/app/outputs/flutter-apk
+          rm -f "$RUNNER_TEMP/wecut-candidate-engine-qa.apk" "$RUNNER_TEMP/wecut-candidate-visual-qa.apk"
