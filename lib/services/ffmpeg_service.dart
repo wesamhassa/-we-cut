@@ -229,6 +229,43 @@ class FFmpegService {
     return _execute(cmd, out);
   }
 
+  /// Non-destructive spoken-word cleanup. Silence removal is opt-in
+  /// because pauses may be meaningful in lectures and Quran recitation.
+  static Future<File> cleanSpeech({
+    required String input,
+    bool normalize = true,
+    bool removeSilence = false,
+    double noiseReduction = 0,
+    double fadeSeconds = 0,
+  }) async {
+    await _validateInputFile(input);
+    if (!await _hasAudioStream(input)) {
+      throw Exception('الملف لا يحتوي على مسار صوتي.');
+    }
+    if (!noiseReduction.isFinite || !fadeSeconds.isFinite) {
+      throw ArgumentError('Invalid audio cleanup settings');
+    }
+    final filters = <String>[];
+    if (noiseReduction > 0) {
+      filters.add('afftdn=nr=${noiseReduction.clamp(1.0, 30.0)}');
+    }
+    if (removeSilence) {
+      filters.add('silenceremove=stop_periods=-1:stop_duration=1.5:stop_threshold=-50dB:stop_silence=0.35');
+    }
+    if (normalize) {
+      filters.add('loudnorm=I=-16:TP=-1.5:LRA=11');
+    }
+    if (fadeSeconds > 0) {
+      final fade = fadeSeconds.clamp(0.05, 2.0);
+      filters.addAll(['afade=t=in:d=$fade', 'areverse', 'afade=t=in:d=$fade', 'areverse']);
+    }
+    if (filters.isEmpty) {
+      throw ArgumentError('اختر معالجة واحدة على الأقل.');
+    }
+    final out = await _buildOutputPath('speech_clean', 'wav', folder: 'audio');
+    return _execute('-y -i "$input" -map 0:a:0 -vn -af "${filters.join(',')}" -ar 48000 -c:a pcm_s16le "$out"', out);
+  }
+
   static Future<File> convertFormat({
     required String input,
     required String targetExt,
