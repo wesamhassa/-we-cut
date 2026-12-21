@@ -11,7 +11,8 @@ import 'package:video_player/video_player.dart';
 import '../services/layer_render_plan.dart';
 import '../services/media_import_service.dart';
 import '../services/pro_export_service.dart';
-import 'effects_studio_screen.dart';
+import 'draft_render_studio_state.dart';
+import '../services/studio_draft_store.dart';
 import 'time_range_dialog.dart';
 
 class _VisualDraft {
@@ -43,7 +44,7 @@ class LayerStudioScreen extends StatefulWidget {
   State<LayerStudioScreen> createState()=>_LayerStudioState();
 }
 
-class _LayerStudioState extends RenderStudioState<LayerStudioScreen>{
+class _LayerStudioState extends DraftRenderStudioState<LayerStudioScreen>{
   final _visuals=<_VisualDraft>[];
   final _audio=<_AudioDraft>[];
   bool _loading=true,_picking=false,_baseAudio=false,_keepAudio=true;
@@ -64,9 +65,63 @@ class _LayerStudioState extends RenderStudioState<LayerStudioScreen>{
       final ratio=controller.value.aspectRatio;
       final edge=(size.width>size.height?size.width:size.height).round().clamp(144,1920).toInt();
       final canvas=LayerCanvas.fromAspect(ratio,maxEdge:edge~/2*2);
-      if(mounted)setState((){_duration=media.durationMs;_baseAudio=media.hasAudio;_canvas=canvas;});
+      if(mounted){setState((){_duration=media.durationMs;_baseAudio=media.hasAudio;_canvas=canvas;});await initializeDraft();}
     }catch(e){if(mounted)setState(()=>message='تعذر فتح الفيديو: $e');}
     finally{await controller.dispose();if(mounted)setState(()=>_loading=false);}
+  }
+
+  @override
+  StudioDraftKind get draftKind=>StudioDraftKind.layers;
+  @override
+  File get draftSource=>widget.source;
+  @override
+  List<String> get draftAssets=>[for(final v in _visuals)if(v.file!=null)v.file!.path,for(final a in _audio)a.file.path];
+  Map<String,dynamic> _transformData(LayerTransform t)=>{'x':t.x,'y':t.y,'size':t.size};
+  LayerTransform _restoreTransform(Object? data){
+    final d=data as Map<String,dynamic>;
+    final t=LayerTransform(draftNumber(d['x'],0,1),draftNumber(d['y'],0,1),draftNumber(d['size'],.1,1));
+    t.validate();return t;
+  }
+  @override
+  Map<String,dynamic> captureDraft()=>{'keepAudio':_keepAudio,'previewStart':_previewStart,
+    'visuals':_visuals.map((v)=>{'label':v.label,'file':v.file?.path,'text':v.text,'video':v.video,'sourceMs':v.sourceMs,
+      'start':v.start,'end':v.end,'from':_transformData(v.from),'to':_transformData(v.to),'opacity':v.opacity,
+      'dark':v.darkBackground,'gold':v.gold}).toList(),
+    'audio':_audio.map((a)=>{'label':a.label,'file':a.file.path,'sourceMs':a.sourceMs,'start':a.start,'end':a.end,'gain':a.gain}).toList()};
+  @override
+  void restoreDraft(Map<String,dynamic> d){
+    final rawV=d['visuals'] as List,rawA=d['audio'] as List;
+    if(rawV.length>6||rawA.length>3)throw const FormatException('Too many layers');
+    final visuals=<_VisualDraft>[],audio=<_AudioDraft>[];
+    final keep=d['keepAudio'] as bool;
+    final preview=draftInt(d['previewStart'],0,_duration-200);
+    for(final raw in rawV){
+      final v=raw as Map<String,dynamic>;
+      final file=v['file']==null?null:File(draftString(v['file']));
+      final text=v['text']==null?null:draftString(v['text'],max:400);
+      final video=v['video'] as bool;
+      if((file==null)==(text==null)||video&&file==null)throw const FormatException('Invalid layer source');
+      final sourceMs=draftInt(v['sourceMs'],200,2147483647);
+      final end=draftInt(v['end'],200,_duration),start=draftInt(v['start'],0,end-200);
+      final draft=_VisualDraft(draftString(v['label']),file,text,video,sourceMs,end)
+        ..start=start..from=_restoreTransform(v['from'])..to=_restoreTransform(v['to'])
+        ..opacity=draftNumber(v['opacity'],0,1)..darkBackground=(v['dark'] as bool)..gold=(v['gold'] as bool);
+      VisualLayer(source:file?.path??'text',isVideo:video,sourceDurationMs:video?sourceMs:null,
+        startMs:start,endMs:end,from:draft.from,to:draft.to,opacity:draft.opacity).validate(_duration);
+      if(end-start>sourceMs)throw const FormatException('Layer timing changed');
+      visuals.add(draft);
+    }
+    for(final raw in rawA){
+      final a=raw as Map<String,dynamic>;
+      final sourceMs=draftInt(a['sourceMs'],200,2147483647);
+      final end=draftInt(a['end'],200,_duration),start=draftInt(a['start'],0,end-200);
+      final file=File(draftString(a['file']));
+      final draft=_AudioDraft(draftString(a['label']),file,sourceMs,end)..start=start..gain=draftNumber(a['gain'],0,2);
+      AudioLayer(source:file.path,startMs:start,endMs:end,sourceDurationMs:sourceMs,gain:draft.gain).validate(_duration);
+      audio.add(draft);
+    }
+    _keepAudio=keep;_previewStart=preview;
+    _visuals..clear()..addAll(visuals);_audio..clear()..addAll(audio);
   }
 
   Future<void> _pick(FileType type)async{
@@ -176,6 +231,8 @@ class _LayerStudioState extends RenderStudioState<LayerStudioScreen>{
 
   Future<void> _renderLayers(bool preview)async{
     if(!canRender)return;
+    await flushDraft();
+    if(!mounted||!canRender)return;
     await render(preview,(job,report)async{
       final temps=<File>[];
       try{
@@ -276,6 +333,7 @@ class _LayerStudioState extends RenderStudioState<LayerStudioScreen>{
         OutlinedButton.icon(onPressed:canRender?()=>_renderLayers(true):null,icon:const Icon(Icons.play_arrow),label:const Text('معاينة التركيب')),
         FilledButton.icon(onPressed:canRender?()=>_renderLayers(false):null,icon:const Icon(Icons.layers_outlined),label:const Text('إنشاء نسخة مركبة')),
       ],
+      ...draftStatus(),
       ...renderStatus(),
     ])),
   ));

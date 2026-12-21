@@ -13,17 +13,20 @@ import '../services/media_import_service.dart';
 import '../services/person_isolation_plan.dart';
 import '../services/person_mask_bridge.dart';
 import '../services/pro_export_service.dart';
-import 'effects_studio_screen.dart';
+import 'draft_render_studio_state.dart';
+import '../services/studio_draft_store.dart';
 import 'time_range_dialog.dart';
 
 class PersonIsolationScreen extends StatefulWidget{
-  const PersonIsolationScreen({super.key,required this.source});
+  const PersonIsolationScreen({super.key,required this.source,this.initialPlan,this.expectedCheckpointId});
   final File source;
+  final PersonIsolationPlan? initialPlan;
+  final String? expectedCheckpointId;
   @override
   State<PersonIsolationScreen> createState()=>_PersonIsolationState();
 }
 
-class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
+class _PersonIsolationState extends DraftRenderStudioState<PersonIsolationScreen>{
   bool _loading=true,_picking=false,_available=false;
   Set<String>? _filters;
   ProExportMedia? _media;
@@ -33,6 +36,7 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
   PersonQuality _quality=PersonQuality.balanced;
   PersonDeviceStatus? _device;
   File? _image;
+  String? _expectedCheckpointId;
   double _threshold=.5,_feather=.12,_blur=.6;
   bool get locked=>busy||_loading||_picking;
   bool get ready=>_available&&_media!=null&&_canvas!=null;
@@ -60,8 +64,34 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
         _available=true;_media=media;_filters=filters;_end=math.min(media.durationMs,PersonIsolationPlan.maxDurationMs);
         _canvas=LayerCanvas.fromAspect(player.value.aspectRatio,maxEdge:edge~/2*2);
       });
-    }catch(e){if(mounted)setState(()=>message='تعذر فتح عزل الأشخاص: $e');}
+      final initial=widget.initialPlan;
+      if(initial!=null){
+        if(initial.source!=widget.source.path||initial.sourceMs!=media.durationMs||initial.canvas.width!=_canvas!.width||initial.canvas.height!=_canvas!.height)throw Exception('تغيّرت خصائص الفيديو الأصلي.');
+        _expectedCheckpointId=widget.expectedCheckpointId;
+      }
+      await initializeDraft(overrideData:initial==null?null:{'start':initial.startMs,'end':initial.startMs+initial.durationMs,
+        'background':initial.background.name,'image':initial.backgroundImage,'quality':initial.quality.name,
+        'threshold':initial.threshold,'feather':initial.feather,'blur':initial.blurStrength});
+    }catch(e){if(mounted)setState((){_available=false;message='تعذر فتح عزل الأشخاص: $e';});}
     finally{await player.dispose();if(mounted)setState(()=>_loading=false);}
+  }
+  @override
+  StudioDraftKind get draftKind=>StudioDraftKind.person;
+  @override
+  File get draftSource=>widget.source;
+  @override
+  List<String> get draftAssets=>[if(_image!=null)_image!.path];
+  @override
+  Map<String,dynamic> captureDraft()=>{'start':_start,'end':_end,'background':_background.name,'quality':_quality.name,
+    'image':_image?.path,'threshold':_threshold,'feather':_feather,'blur':_blur};
+  @override
+  void restoreDraft(Map<String,dynamic> d){
+    final start=draftInt(d['start'],0,_media!.durationMs-200),end=draftInt(d['end'],start+200,_media!.durationMs);
+    if(end-start>PersonIsolationPlan.maxDurationMs)throw const FormatException('Invalid isolation interval');
+    final background=PersonBackground.values.byName(d['background'] as String),quality=PersonQuality.values.byName(d['quality'] as String);
+    final image=d['image']==null?null:File(draftString(d['image']));
+    final threshold=draftNumber(d['threshold'],.25,.75),feather=draftNumber(d['feather'],.02,.25),blur=draftNumber(d['blur'],.1,1);
+    _start=start;_end=end;_background=background;_quality=quality;_image=image;_threshold=threshold;_feather=feather;_blur=blur;
   }
   String _time(int ms){
     final d=Duration(milliseconds:ms);
@@ -94,8 +124,10 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
     preview:preview,background:_background,backgroundImage:_image?.path,threshold:_threshold,feather:_feather,blurStrength:_blur,quality:_quality);
   Future<void> _process(bool preview)async{
     if(!canRender)return;
+    await flushDraft();
+    if(!mounted||!canRender)return;
     final plan=_plan(preview);
-    await render(preview,(job,report)=>job.isolatePerson(plan,report));
+    await render(preview,(job,report)=>job.isolatePerson(plan,report,expectedCheckpointId:preview?null:_expectedCheckpointId));
   }
   String _qualityLabel(PersonQuality q)=>switch(q){
     PersonQuality.economy=>'اقتصادي — 10 عينات/ث',
@@ -125,6 +157,10 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
       if(ready)...[
         const Text('عزل الشخص عن الخلفية دون شاشة خضراء. المعالجة على الهاتف باستخدام MediaPipe.'),
         const SizedBox(height:16),
+        if(_expectedCheckpointId!=null)...[
+          const Text('مهمة مستعادة: سيُتحقق من الدفعات المسجلة قبل استئنافها.'),
+          TextButton(onPressed:locked?null:()=>setState(()=>_expectedCheckpointId=null),child:const Text('استخدام إعدادات مختلفة بدلاً من المهمة المستعادة')),
+        ],
         Text('المقطع المحدد',style:Theme.of(context).textTheme.titleLarge),
         Text('${_time(_start)} – ${_time(_end)}  •  ${_time(_end-_start)}'),
         OutlinedButton.icon(onPressed:locked?null:_range,icon:const Icon(Icons.schedule),label:const Text('تحديد بداية ونهاية المقطع')),
@@ -148,8 +184,10 @@ class _PersonIsolationState extends RenderStudioState<PersonIsolationScreen>{
         if(!canRender&&!locked&&_filters!=null&&!_filters!.contains('alphamerge'))
           const Text('مرشح تركيب القناع غير متاح في محرك هذا الجهاز.'),
         OutlinedButton.icon(onPressed:canRender?()=>_process(true):null,icon:const Icon(Icons.play_arrow),label:const Text('معاينة العزل')),
-        FilledButton.icon(onPressed:canRender?()=>_process(false):null,icon:const Icon(Icons.person_outline),label:const Text('عزل وتصدير المقطع')),
+        FilledButton.icon(onPressed:canRender?()=>_process(false):null,icon:const Icon(Icons.person_outline),label:Text(_expectedCheckpointId==null?'عزل وتصدير المقطع':'استئناف وتصدير المقطع')),
+        const Text('عند إلغاء المعالجة أو فشلها تُحفظ الدفعات المكتملة للاستئناف من مركز الاستعادة.'),
       ],
+      ...draftStatus(),
       ...renderStatus(),
     ])),
   ));

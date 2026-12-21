@@ -15,6 +15,7 @@ import 'motion_tracker.dart';
 import 'pro_export_service.dart';
 import 'person_isolation_plan.dart';
 import 'person_mask_bridge.dart';
+import 'person_checkpoint_store.dart';
 
 /// Optional capability probe. Null means this native build did not report its
 /// filters; actual execution still validates the outcome and reports errors.
@@ -117,21 +118,35 @@ class EffectsRenderJob {
     if(status.availableBytes<needed)throw Exception('المساحة الحرة غير كافية للمعالجة. حرّر مساحة أو اختر الوضع الاقتصادي.');
   }
 
-  Future<File> isolatePerson(PersonIsolationPlan plan,void Function(double) progress) async {
+  Future<File> isolatePerson(PersonIsolationPlan plan,void Function(double) progress,{String? expectedCheckpointId}) async {
     if(_started||_sessionId!=null||_maskJobId!=null)throw StateError('Renderer already active');
     plan.validate();
     if(_cancelled)throw const ProExportCancelled();
     final cache=await getTemporaryDirectory();
     final dir=await cache.createTemp('wecut_person_');
     final raw=File(p.join(dir.path,'frames.rgb')),mask=File(p.join(dir.path,'mask.gray'));
-    final manifest=File(p.join(dir.path,'masks.ffconcat'));
+    PersonCheckpointLease? checkpoint;
+    var finished=false;
     const reserve=48*1024*1024;
     var lastProgress=0.0;
     void report(double v){
       if(!_cancelled&&v>=lastProgress){lastProgress=v;progress(v);}
     }
     try {
+      if(!plan.preview){
+        final docs=await getApplicationDocumentsDirectory();
+        checkpoint=await PersonCheckpointStore(Directory(p.join(docs.path,'WE_CUT','recovery','person_jobs'))).open(plan,expectedId:expectedCheckpointId);
+      }
+      final manifest=checkpoint?.manifest??File(p.join(dir.path,'masks.ffconcat'));
       for(final batch in plan.batches){
+        if(_cancelled)throw const ProExportCancelled();
+        if(checkpoint!=null){
+          await checkpoint.verifySources();
+          if(batch.index<checkpoint.completed){
+            report(.75*(batch.offsetMs+batch.durationMs)/plan.durationMs);
+            continue;
+          }
+        }
         // Archives from earlier batches are already included in the free-space reading.
         await _checkPersonResources(plan.rawBytesFor(batch)+plan.maskBytesFor(batch)*2+reserve);
         final before=.75*batch.offsetMs/plan.durationMs;
@@ -154,7 +169,7 @@ class EffectsRenderJob {
         finally{_maskJobId=null;}
         if(_cancelled)throw const ProExportCancelled();
         await raw.delete();
-        final archive=File(p.join(dir.path,batch.fileName));
+        final archive=checkpoint?.temporaryArchive(batch)??File(p.join(dir.path,batch.fileName));
         await _personStage(plan.maskCompressionArguments(batch,mask.path,archive.path),batch.durationMs,
           (v)=>stage(.90+v*.10),'تعذر ضغط قناع الدفعة.');
         if(!await archive.exists()||await archive.length()==0)throw Exception('ملف قناع فارغ.');
@@ -162,16 +177,21 @@ class EffectsRenderJob {
         final expected=(batch.frames(plan.maskFps)*1000/plan.maskFps).round();
         if(!media.hasVideo||media.hasAudio||(media.durationMs-expected).abs()>100)throw Exception('مدة قناع الدفعة غير مطابقة.');
         await mask.delete();
+        if(checkpoint!=null)await checkpoint.commit(batch);
         stage(1);
       }
       await _checkPersonResources(reserve);
-      await manifest.writeAsString(plan.maskManifest(),flush:true);
+      if(checkpoint!=null){await checkpoint.writeManifest();}
+      else{await manifest.writeAsString(plan.maskManifest(),flush:true);}
       if(_cancelled)throw const ProExportCancelled();
-      return await _render((output)=>plan.arguments(manifest.path,output,compressed:true),plan.durationMs,plan.preview,
+      final output=await _render((output)=>plan.arguments(manifest.path,output,compressed:true),plan.durationMs,plan.preview,
         (v)=>report(.75+v*.25),expectAudio:plan.hasAudio,checkDuration:true);
+      finished=true;
+      return output;
     }finally{
       _sessionId=null;
       _maskJobId=null;
+      try{await checkpoint?.close(finished:finished);}catch(_){}
       try{await dir.delete(recursive:true);}catch(_){}
     }
   }

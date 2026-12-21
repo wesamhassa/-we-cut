@@ -2,6 +2,7 @@ import 'time_range_dialog.dart';
 import 'effects_studio_screen.dart';
 import 'layer_studio_screen.dart';
 import 'smart_studio_screen.dart';
+import 'recovery_library_screen.dart';
 import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
@@ -695,6 +696,23 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     await _runVideoOperation(() async => result, 'المونتاج الذكي');
   }
 
+  Future<void> _openRecoveryLibrary() async {
+    if(_isProcessing||_isImporting)return;
+    await _controller?.pause();
+    if(!mounted)return;
+    final result=await Navigator.push<File>(context,MaterialPageRoute(builder:(_)=>const RecoveryLibraryScreen()));
+    if(!mounted||result==null)return;
+    try{
+      await _loadVideoIntoPlayer(result);
+      if(!mounted)return;
+      setState((){
+        _importedVideoFile=result;_processedOutputFile=result;_originalFileName=p.basename(result.path);
+        _statusMessage='النسخة المستعادة في مساحة التطبيق.';
+      });
+      await _runVideoOperation(() async=>result,'حفظ نتيجة المشروع المستعاد',reloadVideoPlayer:false);
+    }catch(e){_showError('تعذر فتح نتيجة الاستعادة: $e');}
+  }
+
   Future<void> _openProfessionalExport() async {
     final source = _importedVideoFile;
     if (source == null || _isProcessing || _isImporting) return;
@@ -1094,6 +1112,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(tooltip:'مركز الاستعادة',onPressed:_isProcessing||_isImporting?null:_openRecoveryLibrary,icon:const Icon(Icons.restore)),
           IconButton(
             tooltip: 'تغيير وجهة الحفظ',
             onPressed: () => ExportDestinationService.chooseDestination(context),
@@ -1108,6 +1127,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildImportPanel(),
+              OutlinedButton.icon(onPressed:_isProcessing||_isImporting?null:_openRecoveryLibrary,icon:const Icon(Icons.folder_open),label:const Text('المشروعات والمسودات المستعادة')),
               _buildVideoPreviewPanel(),
               _buildTrimPanel(),
               _buildSubtitlePanel(),

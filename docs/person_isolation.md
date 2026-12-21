@@ -43,9 +43,9 @@ storage. Compressed masks and the final output require additional space.
 Free storage is checked before each batch and before final output, with a
 reserve; it is not a guarantee against later disk exhaustion. On Android 10+
 critical thermal status stops processing rather than continuing at that
-temperature. All temporary batch files are cleaned after normal completion,
-failure or cancellation; force-stopping the process can leave cache files
-for Android to reclaim. No originals are deleted.
+temperature. Raw batch files are cleaned after normal failure or cancellation; completed lossless mask archives remain in private app documents for resumption. Force-stopping can leave raw cache files for Android to reclaim. No originals are deleted.
+
+Use Recovery in the video panel to resume a saved job. The selected interval, settings, model revision, source video and replacement-image SHA-256, and archive size/digest are checked before reuse. Only a verified contiguous prefix is retained; a damaged batch and all later batches are regenerated. The final video/audio pass restarts, rather than storing a partially encoded output. A successful local render clears the archives; users can explicitly discard a job without deleting original media. Preview does not create durable checkpoints. See recovery.md for limitations.
 
 This is still texture/person segmentation, not identity recognition. Prominent
 people may be grouped; fine hair, occlusions, VFR/fast motion and low light may

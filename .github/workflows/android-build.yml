@@ -159,6 +159,14 @@ jobs:
             dart run tests/person_batch_check.dart
           fi
 
+      - name: Check studio drafts and interrupted mask recovery
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/recovery_check.dart --smoke
+          else
+            dart run tests/recovery_check.dart
+          fi
+
       - name: Set up Python for real model inference
         uses: actions/setup-python@v5
         with:

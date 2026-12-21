@@ -21,6 +21,18 @@ class PersonIsolationPlan {
   const PersonIsolationPlan({required this.source,required this.sourceMs,required this.canvas,required this.hasAudio,
     required this.startMs,required this.durationMs,this.preview=false,this.background=PersonBackground.blur,
     this.backgroundImage,this.threshold=.5,this.feather=.12,this.blurStrength=.6,this.quality=PersonQuality.balanced});
+  Map<String,dynamic> toJson()=>{'source':source,'sourceMs':sourceMs,'width':canvas.width,'height':canvas.height,
+    'hasAudio':hasAudio,'startMs':startMs,'durationMs':durationMs,'preview':preview,'background':background.name,
+    'backgroundImage':backgroundImage,'threshold':threshold,'feather':feather,'blurStrength':blurStrength,'quality':quality.name};
+  factory PersonIsolationPlan.fromJson(Map<String,dynamic> data){
+    final plan=PersonIsolationPlan(source:data['source'] as String,sourceMs:data['sourceMs'] as int,
+      canvas:LayerCanvas(data['width'] as int,data['height'] as int),hasAudio:data['hasAudio'] as bool,
+      startMs:data['startMs'] as int,durationMs:data['durationMs'] as int,preview:data['preview'] as bool,
+      background:PersonBackground.values.byName(data['background'] as String),backgroundImage:data['backgroundImage'] as String?,
+      threshold:(data['threshold'] as num).toDouble(),feather:(data['feather'] as num).toDouble(),
+      blurStrength:(data['blurStrength'] as num).toDouble(),quality:PersonQuality.values.byName(data['quality'] as String));
+    plan.validate();return plan;
+  }
   static const maxDurationMs=600000,previewMaxMs=6000,batchMs=8000;
   final PersonQuality quality;
   int get maskFps=>quality.fps;

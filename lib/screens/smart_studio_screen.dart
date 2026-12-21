@@ -12,7 +12,8 @@ import '../services/media_import_service.dart';
 import '../services/motion_tracker.dart';
 import '../services/pro_export_service.dart';
 import '../services/smart_edit_plan.dart';
-import 'effects_studio_screen.dart';
+import 'draft_render_studio_state.dart';
+import '../services/studio_draft_store.dart';
 import 'person_isolation_screen.dart';
 
 class SmartStudioScreen extends StatefulWidget {
@@ -22,7 +23,7 @@ class SmartStudioScreen extends StatefulWidget {
   State<SmartStudioScreen> createState()=>_SmartStudioState();
 }
 
-class _SmartStudioState extends RenderStudioState<SmartStudioScreen>{
+class _SmartStudioState extends DraftRenderStudioState<SmartStudioScreen>{
   VideoPlayerController? _player;
   LayerCanvas? _canvas;
   ProExportMedia? _media;
@@ -63,14 +64,45 @@ class _SmartStudioState extends RenderStudioState<SmartStudioScreen>{
         _available=available;
         _despill=supports('despill');
       });
+      await initializeDraft();
     }catch(e){if(mounted)setState(()=>message='تعذر فتح الاستوديو: $e');}
     finally{if(mounted)setState(()=>_loading=false);}
   }
   @override
   void dispose(){final player=_player;if(player!=null)unawaited(player.dispose());super.dispose();}
 
+  @override
+  StudioDraftKind get draftKind=>StudioDraftKind.smart;
+  @override
+  File get draftSource=>widget.source;
+  @override
+  List<String> get draftAssets=>[if(_background!=null)_background!.path];
+  @override
+  Map<String,dynamic> captureDraft()=>{'stabilize':_stabilize,'deflicker':_deflicker,'despill':_despill,'track':_track,
+    'denoise':_denoise,'sharpen':_sharpen,'balance':_balance,'similarity':_similarity,'softness':_softness,
+    'key':_key?.name,'backdrop':_backdrop.name,'background':_background?.path,'previewStart':_previewStart,
+    'x':_x,'y':_y,'width':_width,'height':_height};
+  @override
+  void restoreDraft(Map<String,dynamic> d){
+    final stabilize=d['stabilize'] as bool,track=d['track'] as bool,deflicker=d['deflicker'] as bool,despill=d['despill'] as bool;
+    if(stabilize&&track)throw const FormatException('Incompatible effects');
+    final denoise=draftNumber(d['denoise'],0,1),sharpen=draftNumber(d['sharpen'],0,1),balance=draftNumber(d['balance'],-1,1);
+    final similarity=draftNumber(d['similarity'],.01,.6),softness=draftNumber(d['softness'],0,.4);
+    final key=d['key']==null?null:KeyScreen.values.byName(d['key'] as String);
+    final backdrop=SmartBackdrop.values.byName(d['backdrop'] as String);
+    final background=d['background']==null?null:File(draftString(d['background']));
+    final region=TrackRegion(draftInt(d['x'],0,160),draftInt(d['y'],0,90),draftInt(d['width'],12,64),draftInt(d['height'],10,48));
+    region.validate();
+    final preview=draftInt(d['previewStart'],0,_media!.durationMs-200);
+    _stabilize=stabilize;_track=track;_deflicker=deflicker;_despill=despill;_denoise=denoise;_sharpen=sharpen;
+    _balance=balance;_similarity=similarity;_softness=softness;_key=key;_backdrop=backdrop;_background=background;
+    _previewStart=preview;_x=region.x;_y=region.y;_width=region.width;_height=region.height;_lastTrack=null;
+  }
+
   Future<void> _openPersonIsolation()async{
     if(locked||!_ready)return;
+    await flushDraft();
+    if(!mounted||locked)return;
     final result=await Navigator.push<File>(context,MaterialPageRoute(builder:(_)=>PersonIsolationScreen(source:widget.source)));
     if(!mounted||result==null)return;
     Navigator.pop(context,result);
@@ -111,6 +143,8 @@ class _SmartStudioState extends RenderStudioState<SmartStudioScreen>{
 
   Future<void> _run(bool preview)async{
     if(!canRender)return;
+    await flushDraft();
+    if(!mounted||!canRender)return;
     await render(preview,(job,report)async{
       MotionTrack? motion;
       if(_track){
@@ -211,6 +245,7 @@ class _SmartStudioState extends RenderStudioState<SmartStudioScreen>{
         OutlinedButton.icon(onPressed:canRender?()=>_run(true):null,icon:const Icon(Icons.play_arrow),label:const Text('معاينة المعالجة')),
         FilledButton.icon(onPressed:canRender?()=>_run(false):null,icon:const Icon(Icons.auto_fix_high),label:const Text('إنشاء فيديو محسّن')),
       ],
+      ...draftStatus(),
       ...renderStatus(),
     ])),
   ));
