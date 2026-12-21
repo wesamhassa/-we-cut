@@ -16,6 +16,7 @@ import '../services/media_import_service.dart';
 import '../services/multitrack_timeline.dart';
 import '../services/pro_export_service.dart';
 import '../services/studio_draft_store.dart';
+import '../services/timeline_project_package.dart';
 import 'draft_render_studio_state.dart';
 import 'time_range_dialog.dart';
 
@@ -38,6 +39,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
   bool _waveBusy=false,_showWaves=false;
   TimelinePreviewMode _previewMode=TimelinePreviewMode.automatic;
   String _previewInfo='';
+  String _projectName='مشروع فيديو';
   final _waves=<String,List<double>>{};
   bool get locked=>busy||_loading||_picking||_waveBusy;
   TimelineProject get project=>_history!.current;
@@ -85,6 +87,8 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
         _history=TimelineHistory(TimelineProject(clips:[TimelineClip(id:_id(),file:widget.source.path,label:p.basename(widget.source.path),
           track:TimelineTrack.video,sourceFrames:sourceFrames,inFrame:0,outFrame:math.min(sourceFrames,timelineMaxFrames),hasAudio:probe.hasAudio)]));
         _selected=project.clips.first.id;
+        final base=p.basenameWithoutExtension(widget.source.path);
+        _projectName=base.isEmpty?'مشروع فيديو':base.length>80?base.substring(0,80):base;
         if(sourceFrames>timelineMaxFrames)message='بدأ المشروع بأول عشر دقائق؛ يمكنك تغيير نطاق المصدر بالقص.';
       });
       await initializeDraft();
@@ -98,7 +102,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
   @override
   List<String> get draftAssets=>project.clips.map((c)=>c.file).toSet().toList();
   @override
-  Map<String,dynamic> captureDraft()=>{'project':project.toJson(),'playhead':_playhead,'selected':_selected,'snap':_snap,'zoom':_zoom,'previewMode':_previewMode.name};
+  Map<String,dynamic> captureDraft()=>{'projectName':_projectName,'project':project.toJson(),'playhead':_playhead,'selected':_selected,'snap':_snap,'zoom':_zoom,'previewMode':_previewMode.name};
   @override
   void restoreDraft(Map<String,dynamic> data){
     final restored=TimelineProject.fromJson(data['project'] as Map<String,dynamic>);
@@ -107,6 +111,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
     if(![1,2,4,8].contains(zoom))throw const FormatException('Invalid zoom');
     final id=data['selected'] as String?;
     _previewMode=TimelinePreviewMode.values.byName((data['previewMode']??'automatic') as String);
+    _projectName=data['projectName'] is String?TimelineProjectPackage.normalizeName(data['projectName'] as String):_projectName;
     _history=TimelineHistory(restored);_playhead=cursor;_snap=snap;_zoom=zoom;
     _selected=restored.clips.any((c)=>c.id==id)||restored.titles.any((t)=>t.id==id)?id:null;
   }
@@ -539,6 +544,23 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
         notice:(value){if(mounted)setState(()=>_previewInfo=preview?'${audioBypass?'قبل المعالجة':'بعد المعالجة'} · ${mode.label} — $value':value);}));
     }catch(e){if(mounted)setState(()=>message='تعذر تجهيز المشروع: $e');}
   }
+  Future<void> _saveProject()async{
+    if(locked)return;
+    var name=_projectName;
+    final value=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('حفظ المشروع'),
+      content:TextFormField(initialValue:name,maxLength:80,decoration:const InputDecoration(labelText:'اسم المشروع'),onChanged:(v)=>name=v),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,name),child:const Text('حفظ'))]));
+    if(value==null||!mounted)return;
+    try{
+      final normalized=TimelineProjectPackage.normalizeName(value);
+      setState((){_projectName=normalized;_picking=true;});
+      final ok=await saveDraftNow();
+      if(mounted)setState(()=>message=ok?'تم حفظ المشروع محليًا.':'لم يُحفظ المشروع؛ راجع تنبيه الحفظ.');
+    }catch(e){if(mounted)setState(()=>message='تعذر حفظ المشروع: $e');}
+    finally{if(mounted)setState(()=>_picking=false);}
+  }
   Widget _selectedPanel(TimelineClip clip){
     final pos=project.placement(clip.id);
     final index=project.lane(TimelineTrack.video).indexWhere((c)=>c.id==clip.id);
@@ -584,7 +606,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
   }
   @override
   Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('الخط الزمني')),
+    appBar:AppBar(title:Text(_projectName,maxLines:1,overflow:TextOverflow.ellipsis),actions:[IconButton(tooltip:'حفظ المشروع',onPressed:locked||_history==null?null:_saveProject,icon:const Icon(Icons.save_outlined))]),
     body:SafeArea(child:ListView(padding:const EdgeInsets.all(12),children:[
       if(_loading||_picking||_waveBusy)const LinearProgressIndicator(),
       if(_history!=null)...[

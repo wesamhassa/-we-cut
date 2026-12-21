@@ -39,6 +39,7 @@ abstract class DraftRenderStudioState<T extends StatefulWidget> extends RenderSt
       else if(saved!=null){super.setState(()=>restoreDraft(saved.data));}
       _lastPayload=jsonEncode(captureDraft());
       _draftEnabled=true;
+      if(draftKind==StudioDraftKind.timeline&&saved==null){await saveDraftNow();}
     }catch(e){
       if(mounted)super.setState(()=>draftWarning='تعذر استعادة المسودة؛ الحفظ التلقائي متوقف لحماية المسودة السابقة. $e');
     }
@@ -74,6 +75,14 @@ abstract class DraftRenderStudioState<T extends StatefulWidget> extends RenderSt
       }
     });
     return _inFlight;
+  }
+  Future<bool> saveDraftNow()async{
+    if(!_draftEnabled||_disposing)return false;
+    final data=captureDraft(),json=jsonEncode(data);
+    _lastPayload=json;
+    _snapshot=(data:jsonDecode(json) as Map<String,dynamic>,assets:List.of(draftAssets),json:json);
+    await flushDraft();
+    return _snapshot==null&&draftWarning==null;
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){

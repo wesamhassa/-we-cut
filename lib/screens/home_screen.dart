@@ -10,6 +10,7 @@ import 'ai_assistant_screen.dart';
 import 'audio_panel_screen.dart';
 import 'shared_panel_screen.dart';
 import 'transcript_panel_screen.dart';
+import 'recovery_library_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -105,6 +106,8 @@ class _HomeScreenState extends State<HomeScreen> {
               label: const Text('مشروع فيديو جديد', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               style: FilledButton.styleFrom(backgroundColor: _blue, minimumSize: const Size.fromHeight(76)),
             ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(onPressed: () => _open(const RecoveryLibraryScreen(standalone:true)),icon:const Icon(Icons.folder_open),label:const Text('مشروعاتي والاستعادة')),
             const SizedBox(height: 22),
             const Text('أدوات التحرير', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _deep)),
             const SizedBox(height: 8),

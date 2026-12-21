@@ -63,10 +63,28 @@ class StudioDraftStore {
     if(!validRecoveryKey(id))throw const FormatException('Invalid draft ID');
     return File(p.join(root.path,'$id.json'));
   }
+  File _backup(String id)=>File('${_file(id).path}.bak');
+  Future<StudioDraft> _read(File file)async=>StudioDraft.fromJson(await readRecoveryJson(file));
+  Future<StudioDraft> _readWithBackup(String id)async{
+    StudioDraft? draft;
+    try{draft=await _read(_file(id));}catch(_){draft=await _read(_backup(id));}
+    if(draft.id!=id)throw const FormatException('Wrong draft identity');
+    return draft;
+  }
+  Future<void> _publish(StudioDraft draft)async{
+    final file=_file(draft.id);
+    // Keep the last parseable snapshot before atomically replacing it.
+    if(await file.exists()){
+      StudioDraft? previous;
+      try{previous=await _read(file);}catch(_){}
+      if(previous!=null)await writeRecoveryJson(_backup(draft.id),previous.toJson());
+    }
+    await writeRecoveryJson(file,draft.toJson());
+  }
   Future<StudioDraft?> load(StudioDraftKind kind,String source)async{
     await _pending;
     final file=_file(idFor(kind,source));
-    return await file.exists()?StudioDraft.fromJson(await readRecoveryJson(file)):null;
+    return await file.exists()||await _backup(idFor(kind,source)).exists()?await _readWithBackup(idFor(kind,source)):null;
   }
   Future<void> save(StudioDraftKind kind,RecoveryFileStamp source,Map<String,dynamic> data,List<String> assetPaths){
     // Capture payload before any asynchronous work or subsequent editor change.
@@ -80,7 +98,7 @@ class StudioDraftStore {
       final assets=<RecoveryFileStamp>[];
       for(final path in paths){assets.add(await RecoveryFileStamp.capture(path));}
       final draft=StudioDraft(id,kind,source,assets,DateTime.now().toUtc(),payload);
-      await writeRecoveryJson(_file(id),draft.toJson());
+      await _publish(draft);
     });
     _pending=write.then<void>((_) {},onError:(Object _,StackTrace __){});
     return write;
@@ -93,7 +111,10 @@ class StudioDraftStore {
     await for(final item in root.list(followLinks:false)){
       if(item is! File||!item.path.endsWith('.json'))continue;
       try{
-        final draft=StudioDraft.fromJson(await readRecoveryJson(item));
+        final id=p.basenameWithoutExtension(item.path);
+        if(!validRecoveryKey(id))throw const FormatException('Wrong draft name');
+        StudioDraft draft;
+        try{draft=await _read(item);}catch(_){draft=await _readWithBackup(id);unreadable++;}
         if(_file(draft.id).path!=item.path)throw const FormatException('Wrong draft name');
         drafts.add(draft);
       }catch(_){unreadable++;}
@@ -101,9 +122,20 @@ class StudioDraftStore {
     drafts.sort((a,b)=>b.updatedAt.compareTo(a.updatedAt));
     return StudioDraftListing(drafts,unreadable);
   }
+  Future<void> renameTimeline(String id,String name){
+    final n=name.trim();
+    if(n.isEmpty||n.length>80||n.contains(RegExp(r'[\x00-\x1f\x7f]')))throw const FormatException('Invalid project name');
+    final operation=_pending.then((_)async{
+      final old=await _readWithBackup(id);
+      if(old.kind!=StudioDraftKind.timeline||old.id!=id)throw const FormatException('Not a timeline project');
+      await _publish(StudioDraft(old.id,old.kind,old.source,old.assets,DateTime.now().toUtc(),{...old.data,'projectName':n}));
+    });
+    _pending=operation.then<void>((_) {},onError:(Object _,StackTrace __){});
+    return operation;
+  }
   Future<void> delete(String id){
     final file=_file(id);
-    final operation=_pending.then((_)async{if(await file.exists())await file.delete();});
+    final operation=_pending.then((_)async{if(await _backup(id).exists())await _backup(id).delete();if(await file.exists())await file.delete();});
     _pending=operation.then<void>((_) {},onError:(Object _,StackTrace __){});
     return operation;
   }
