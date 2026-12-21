@@ -126,6 +126,7 @@ jobs:
           python3 tests/dependency_inventory_check.py
           python3 tests/android_license_evidence_check.py
           python3 tests/split_package_check.py
+          python3 tests/package_size_experiment_check.py
           python3 tests/lgpl_candidate_check.py
           flutter pub deps --json > "$RUNNER_TEMP/wecut-dart-deps.json"
           python3 - "$RUNNER_TEMP/wecut-dart-deps.json" <<'PY'
@@ -367,3 +368,28 @@ jobs:
             build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
             build/app/outputs/flutter-apk/app-x86_64-release.apk
           if-no-files-found: error
+
+      # Development-only experiment. Never replace or publish release artifacts.
+      - name: Measure compact ARM64 APK with identical runtime payload
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/design/modern-we-cut-ui' }}
+        run: |
+          set -euo pipefail
+          trial="$(mktemp -d "$RUNNER_TEMP/wecut-compact.XXXXXX")"
+          gradle="android/app/build.gradle.kts"
+          apk="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          cp "$apk" "$trial/standard.apk"
+          cp "$gradle" "$trial/build.gradle.kts"
+          trap 'cp "$trial/build.gradle.kts" "$gradle"; rm -rf "$trial" build/app/outputs/flutter-apk' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          text = p.read_text()
+          assert text.count("android {") == 1 and "useLegacyPackaging" not in text
+          p.write_text(text.replace("android {", "android {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }", 1))
+          PY
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+          python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a --strict
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$signer" verify --print-certs "$apk"
+          python3 scripts/package_size_experiment.py "$trial/standard.apk" "$apk"
+          echo "Compact experiment only; no APK upload and no production packaging change."

@@ -48,10 +48,32 @@ def pom_evidence(path):
     root = ET.parse(path).getroot()
     def value(node, key):
         return (node.findtext("{*}" + key) or "").strip()
-    return {"sha256":file_sha(path), "declared": [
+    parent=root.find("{*}parent")
+    coordinate=":".join(value(parent,k) for k in ("groupId","artifactId","version")) if parent is not None else ""
+    return {"sha256":file_sha(path), "parent":coordinate if COORD.fullmatch(coordinate) else None, "declared": [
         {"name":value(node,"name"),"url":value(node,"url")}
         for node in root.findall("./{*}licenses/{*}license")
     ], "scm": value(root.find("{*}scm"),"url") if root.find("{*}scm") is not None else ""}
+
+def inherited_license(cache, coordinate, seen=None):
+    """Follow only exact, uniquely cached parent POMs; never guess a version."""
+    seen=set() if seen is None else set(seen)
+    chain=[]
+    while coordinate and coordinate not in seen and len(chain)<16:
+        if not COORD.fullmatch(coordinate):
+            break
+        seen.add(coordinate)
+        group,artifact,version=coordinate.split(":")
+        matches=sorted((cache/group/artifact/version).glob("*/*.pom"))
+        unique={file_sha(path): path for path in matches}
+        if len(unique)!=1:
+            break
+        pom=pom_evidence(next(iter(unique.values())))
+        chain.append({"coordinate":coordinate,**pom})
+        if pom["declared"]:
+            break
+        coordinate=pom["parent"]
+    return chain
 
 def notice_entries(aar):
     rows = []
@@ -83,6 +105,22 @@ def evidence(graph, cache, expected=None, require_notices=False):
         declared=[pom_evidence(p) for p in poms]
         row={"coordinate":coord,"pom":sorted(declared,key=lambda x:x["sha256"]),
              "license_status":"declared" if any(p["declared"] for p in declared) else "unresolved"}
+        if row["license_status"]=="unresolved":
+            # Parent evidence is kept distinct from a license explicitly declared
+            # on this artifact. Ambiguous child POMs remain unresolved.
+            child_digests={p["sha256"] for p in declared}
+            if len(child_digests)==1:
+                chain=inherited_license(cache,declared[0]["parent"],{coord})
+                row["parent_pom_evidence"]=chain
+                if chain and chain[-1]["declared"]:
+                    row["license_status"]="inherited"
+            # Embedded notices are useful evidence, not automatic clearance.
+            archives=[]
+            for archive in sorted([*folder.glob("*/*.jar"),*folder.glob("*/*.aar")]):
+                notices,_=notice_entries(archive)
+                if notices:
+                    archives.append({"file":archive.name,"sha256":file_sha(archive),"notices":notices})
+            row["embedded_notice_evidence"]=archives
         modules.append(row)
         if group=="com.antonkarpenko" and artifact.startswith("ffmpeg-kit-"):
             archives=sorted(folder.glob("*/*.aar"))
@@ -103,6 +141,7 @@ def evidence(graph, cache, expected=None, require_notices=False):
             raise ValueError("Candidate AAR notice or OpenH264 attribution missing; review required")
     return {"modules":modules, "ffmpeg_artifacts":ffmpeg,
             "declared_pom_licenses":sum(m["license_status"]=="declared" for m in modules),
+            "inherited_pom_licenses":sum(m["license_status"]=="inherited" for m in modules),
             "unresolved_pom_licenses":sum(m["license_status"]=="unresolved" for m in modules),
             "limitations":["POM metadata is publisher-declared; absence or presence is not legal clearance",
                            "AAR notice files are hashed before packaging; their inclusion in an APK is not assumed",
@@ -118,6 +157,7 @@ def main():
     report=evidence(args.graph.read_text(),args.cache,args.expected,args.require_notices)
     print(json.dumps(report,indent=2,ensure_ascii=False))
     print("Android license metadata:",report["declared_pom_licenses"],"declared;",
+          report["inherited_pom_licenses"],"inherited;",
           report["unresolved_pom_licenses"],"unresolved. No legal approval.")
 if __name__=="__main__":
     main()

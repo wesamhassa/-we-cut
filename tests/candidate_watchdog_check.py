@@ -9,6 +9,7 @@ RUNNER = Path(__file__).resolve().parents[1] / "scripts/run_android_candidate_qa
 KEYS = ("effect", "transition", "proxy", "layers", "smart", "timeline",
         "watermark", "lossless_mask", "person_composite", "source_unchanged")
 REPORT = json.dumps(dict(exports=[{}, {}], formats=[{}] * 8, benchmarks=[{}, {}],
+                         implicit_quality=dict(target_kbps=667,ssim=.95),
                          **dict.fromkeys(KEYS, True)))
 STAGE = "WE_CUT_CANDIDATE_STAGE 13 native_transition.mp4"
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
@@ -9,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'pro_export_plan.dart';
+import 'h264_encoder_policy.dart';
 import 'media_intake_policy.dart';
 import 'render_performance_policy.dart';
 import 'person_mask_bridge.dart';
@@ -18,8 +20,9 @@ import 'mp4_layout.dart';
 import 'brand_watermark.dart';
 
 class ProExportMedia {
-  const ProExportMedia(this.durationMs, this.hasVideo, this.hasAudio, this.bytes);
-  final int durationMs, bytes;
+  const ProExportMedia(this.durationMs, this.hasVideo, this.hasAudio, this.bytes,
+      {this.sourceEdge=0,this.sourceFps=0});
+  final int durationMs, bytes, sourceEdge, sourceFps;
   final bool hasVideo, hasAudio;
 
   static Future<ProExportMedia> probe(File file) async {
@@ -34,9 +37,25 @@ class ProExportMedia {
       throw Exception('تعذر قراءة مدة الملف.');
     }
     final streams = info.getStreams();
+    var edge=0, fps=0;
+    // Match the first video stream selected by the software export plan.
+    for(final stream in streams) {
+      if(stream.getType()!='video')continue;
+      final width=stream.getWidth()??0, height=stream.getHeight()??0;
+      if(width>0&&height>0)edge=math.max(width,height);
+      final parts=(stream.getAverageFrameRate()??'').split('/');
+      final numerator=double.tryParse(parts.first);
+      final denominator=parts.length==2?double.tryParse(parts[1]):1.0;
+      if(numerator!=null&&denominator!=null&&denominator>0){
+        final rate=numerator/denominator;
+        if(rate.isFinite&&rate>0)fps=rate.clamp(1.0,60.0).round();
+      }
+      break;
+    }
     return ProExportMedia((seconds * 1000).round(),
         streams.any((s) => s.getType() == 'video'),
-        streams.any((s) => s.getType() == 'audio'), await file.length());
+        streams.any((s) => s.getType() == 'audio'), await file.length(),
+        sourceEdge:edge,sourceFps:fps);
   }
 }
 
@@ -162,10 +181,20 @@ class ProExportJob {
         // Only delete this job's explicitly generated output; never touch input.
         if(await output.exists())await output.delete();
       }
+      // Only the isolated implicit-rate H.264 experiment needs extra geometry.
+      // The shipped x264 branch and user-requested bitrates remain unchanged.
+      ProExportMedia? calibration;
+      if(H264EncoderPolicy.candidate&&plan.video&&plan.videoKbps==0&&
+          !['avi','webm'].contains(plan.format)){
+        calibration=await ProExportMedia.probe(input);
+        guard.check();
+        if(_cancelled)throw const ProExportCancelled();
+      }
       final base=last;
       final completed = Completer<FFmpegSession>();
       final session = await FFmpegKit.executeWithArgumentsAsync(
-        plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads,watermarkPath:watermarkFile?.path),
+        plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads,watermarkPath:watermarkFile?.path,
+            sourceEdge:calibration?.sourceEdge??0,sourceFps:calibration?.sourceFps??0),
         (session) { if (!completed.isCompleted) completed.complete(session); },
         null,
         (stats) {

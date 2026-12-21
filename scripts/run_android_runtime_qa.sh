@@ -41,6 +41,13 @@ report=json.loads(Path("qa-evidence/report.json").read_text())
 assert report["status"]=="passed" and len(report["exports"])==4
 assert report["arabic_text_aspect"]
 assert len(report["benchmarks"])==2
+assert len(report["hybrid_benchmarks"])==4
+assert {(r["height"], r["auto"]) for r in report["hybrid_benchmarks"]} == {(720,False),(720,True),(1080,False),(1080,True)}
+for row in report["hybrid_benchmarks"]:
+    assert row["frames"]>=119 and row["ssim"]>=.90 and abs(row["samples"]-192000)<4800
+    assert row["hardware_attempted"]==row["auto"]
+    assert row["engine"] in ("ffmpeg","media3")
+    if not row["auto"]: assert row["engine"]=="ffmpeg"
 for row in report["benchmarks"]:
     assert row["frames"]>=119 and row["ssim"]>=.85
 for row in report["exports"]:

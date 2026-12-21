@@ -12,6 +12,33 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(resolved_coordinates(graph),["org.example:lib:2","org.example:other:3"])
         with self.assertRaises(ValueError):
             resolved_coordinates("+--- a:b:3 FAILED")
+    def test_parent_and_embedded_evidence(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            def write(artifact, body):
+                folder=root/"org.example"/artifact/"1"/"hash"
+                folder.mkdir(parents=True)
+                (folder/(artifact+".pom")).write_text("<project>"+body+"</project>")
+                return folder
+            def parent(artifact):
+                return f"<parent><groupId>org.example</groupId><artifactId>{artifact}</artifactId><version>1</version></parent>"
+            write("base","<licenses><license><name>Apache-2.0</name></license></licenses>")
+            write("middle",parent("base"))
+            child=write("child",parent("middle"))
+            with zipfile.ZipFile(child/"child.jar","w") as z:
+                z.writestr("META-INF/LICENSE","fixture terms")
+            report=evidence("+--- org.example:child:1",root)
+            self.assertEqual(report["inherited_pom_licenses"],1)
+            self.assertEqual(report["unresolved_pom_licenses"],0)
+            self.assertEqual(len(report["modules"][0]["parent_pom_evidence"]),2)
+            self.assertEqual(len(report["modules"][0]["embedded_notice_evidence"]),1)
+            write("cycle",parent("cycle"))
+            self.assertEqual(evidence("+--- org.example:cycle:1",root)["unresolved_pom_licenses"],1)
+            # An ambiguous cached parent may not be selected.
+            conflict=root/"org.example"/"base"/"1"/"different"
+            conflict.mkdir()
+            (conflict/"base.pom").write_text("<project/>")
+            self.assertEqual(evidence("+--- org.example:child:1",root)["unresolved_pom_licenses"],1)
     def test_candidate_exact_archive_and_notices(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t)

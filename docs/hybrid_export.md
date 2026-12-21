@@ -89,3 +89,50 @@ It logs total time, decoded frame count, SSIM and size. Emulator comparison
 is informative but not a physical-device performance guarantee.
 
 Local desktop FFmpeg validation of the aligned 120-frame benchmark on 2026-12-21: mean SSIM 0.998365, 2,525,078 bytes at the tested x264 rate. This host run is not an Android or OpenH264 measured result.
+
+
+## 2026-12-21 — compact packaging and route comparison experiment
+
+The delivered **test-only** ARM64 binary (SHA-256
+18d68e9d90cd44ef95780c5224b643fab664f9c75f2ad79930e2c683f75ead06)
+was inspected locally without publishing or downloading another APK.
+Its ZIP size is 81,457,575 bytes; stored FFmpeg libraries 42,792,680,
+Flutter engine and AOT code 19,605,144, MediaPipe JNI 14,340,440,
+other native 1,444,424, compressed assets 1,119,074 and DEX 1,681,222 bytes.
+Raw DEFLATE level 6 of its 78,182,688 stored native bytes yielded
+35,990,978 bytes in a local compression simulation. Gross projected
+download savings 42,191,710 bytes (roughly 39,265,865 bytes remaining
+before APK overhead differences). This was **not** a signed compact APK.
+The installed compact APK plus extracted native bytes can be larger,
+and startup/install behavior is not established.
+
+The development-push-only build now measures a second, independently
+signed ARM64 package using Android's legacy compressed native packaging,
+after the standard package has passed build and inventory checks.
+It requires the exact native, asset and DEX entry hashes to match,
+checks 64-bit ELF compatibility and signature verification, and records
+compressed bytes and the estimated extracted native footprint. The
+temporary Gradle change and APKs are discarded; no upload or release
+configuration change. Adoption requires install/startup, physical
+device footprint and performance comparison. Android recommends
+uncompressed modern native packaging for installation/launch efficiency:
+https://developer.android.com/guide/practices/page-sizes
+https://developer.android.com/build/releases/agp-4-2-0-release-notes
+
+A local desktop FFmpeg repeat test used the same 720p/30 4-second moving
+reference and explicit 5 Mbps x264 output:
+2 threads 655/679 ms, SSIM 0.9983650, 2,525,078 bytes;
+4 threads 666/639 ms, SSIM 0.9983753, 2,529,707 bytes. The small,
+non-controlled timing difference does not justify raising device thread
+budgets. Retain the conservative 1/2-thread production policy.
+
+Android visual QA now adds compatible AVC/AAC 720p and 1080p motion
+sources, compares the automatic and forced-software route at identical
+settings, requires 119–121 compared frames, mean SSIM >= 0.90,
+decoded 48 kHz mono sample count within 4800 of 192,000, duration and
+source integrity. Reports identify the actual selected engine instead
+of labeling an automatic FFmpeg fallback as hardware acceleration.
+New results remain pending until CI finishes; physical ARM devices are
+still required before making acceleration, power or quality promises.
+
+Reconfirmed stable build [50871201458](https://github.com/wesamhassa/-we-cut/actions/runs/50871201458) completed successfully: ARM64 81,457,559 bytes, ARMv7 103,010,665 bytes, x86_64 75,100,241 bytes. Original watermark, split compatibility and dependency audits passed. APK upload was skipped. This predates the compact-package experiment.

@@ -43,8 +43,7 @@ Bundled Cairo and Amiri fonts are now tracked in docs/font_provenance.json,
 including exact upstream blob identifiers and OFL 1.1 texts. The package
 inventory includes their byte-level provenance and checks the copies inside
 each built APK. Runtime font fetching is removed from the app and Arabic text
-rendering; the former package remains in the locked dependency graph until a
-separate dependency migration is verified.
+rendering; the obsolete direct google_fonts package has since been removed; see docs/dependency_license_review.md.
 
 ## Candidate encoder policy and runtime tests
 
@@ -133,3 +132,28 @@ mode before adopting OpenH264. The default Full GPL engine remains unchanged.
 
 No change to release approval. The stable engine is retained until runtime
 parity and distribution review are complete; no new APK is published.
+
+
+## Candidate source-aware rate calibration, 2026-12-21
+
+Only the experimental H.264 implicit-quality path now takes source coded
+long edge and average frame rate from the first video stream. Selected
+maximum edge cannot inflate the budget for a smaller input, and an
+explicit video bitrate still wins. Unknown legacy graphs retain their
+prior fallback. Example: the provisional CRF-23-equivalent target for a
+640x360/30 fps input becomes 667 kbps instead of assuming a 1920/30
+source (6000 kbps). These are rate targets, not guaranteed output size or
+x264 quality equivalence. The Android candidate suite requires the
+actual implicit-quality export to compare approximately 60 frames at
+mean SSIM >= 0.90, in addition to the prior explicit rate and format
+tests. No production x264 arguments are changed. The test must pass
+before any candidate engine adoption.
+
+License evidence now follows exact, uniquely cached Maven parent POM
+coordinates for modules without a directly declared license, detects
+cycles and ambiguous parent metadata, and records hashed embedded
+JAR/AAR notice entries separately. The resulting inherited count is
+distinct from a module's explicitly declared license. The previously
+reported unresolved count remains historical until the next runner
+audit. This cannot settle native source/version reconciliation,
+provenance, patent or distribution obligations.

@@ -104,6 +104,24 @@ Future<void> checkCandidate() async {
       await output.delete();
     }
 
+    // Real implicit-quality export: do not target 1080p rates for a 360p source.
+    require(media.sourceEdge==640&&media.sourceFps==30,'Source calibration metadata');
+    final implicitJob=ProExportJob(allowHardware:false);
+    final implicitOutput=await qaExport(implicitJob,src,ProExportPlan(video:true,format:'mp4',
+      durationMs:media.durationMs,hasAudio:true,maxEdge:854,crf:23),(_){});
+    final implicitStats=File('${dir.path}/ssim_implicit.txt');
+    await ff(['-i',src.path,'-i',implicitOutput.path,'-lavfi',
+      '[0:v]settb=1/30,setpts=N[ref];[1:v]settb=1/30,setpts=N[enc];[ref][enc]ssim=stats_file=${implicitStats.path}:shortest=1','-an','-f','null','-']);
+    final implicitValues=RegExp(r'All:([0-9.]+)').allMatches(await implicitStats.readAsString())
+      .map((match)=>double.parse(match.group(1)!)).toList();
+    require(implicitValues.length>=59&&implicitValues.length<=61,'Implicit quality frame count');
+    final implicitScore=implicitValues.reduce((a,b)=>a+b)/implicitValues.length;
+    require(implicitScore>=.90,'Calibrated quality below threshold: $implicitScore');
+    final implicitReport={'target_kbps':H264EncoderPolicy.candidateKbps(crf:23,maxEdge:854,
+      sourceEdge:media.sourceEdge,sourceFps:media.sourceFps),'ssim':implicitScore,
+      'frames':implicitValues.length,'bytes':await implicitOutput.length(),'elapsed_ms':implicitJob.elapsed.inMilliseconds};
+    await implicitOutput.delete();
+
     // Check every supported video/audio container with real native encoders.
     final formats=<Map<String,Object>>[];
     for(final format in ['mov','mkv','avi','webm','mp3','m4a','wav','flac']) {
@@ -200,7 +218,7 @@ Future<void> checkCandidate() async {
     require(compositeInfo.hasVideo&&compositeInfo.hasAudio&&(compositeInfo.durationMs-1000).abs()<150,'Candidate mask composite streams/duration');
     require(sha256.convert(await src.readAsBytes()).toString()==hash,'Original source changed');
     stage('validate_final_report');
-    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'exports':rows,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
+    print('WE_CUT_CANDIDATE_REPORT ${jsonEncode({'exports':rows,'implicit_quality':implicitReport,'formats':formats,'benchmarks':benchmarks,'effect':true,'transition':true,
       'proxy':true,'layers':true,'smart':true,'timeline':true,'watermark':true,'lossless_mask':true,'person_composite':true,'source_unchanged':true})}');
     print('WE_CUT_CANDIDATE_PASS');
   } catch(error,stack) {

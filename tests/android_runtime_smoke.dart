@@ -133,9 +133,10 @@ Future<void> _check() async {
     await ffmpeg(['-ss','0.8','-i',arabic.path,'-frames:v','1','${dir.path}/arabic-frame.png']);
     await ffmpeg(['-ss','0.8','-i',sampleOutput!.path,'-frames:v','1','${dir.path}/watermark-frame.png']);
     final benchmarks=await runEncodeBenchmark(dir,ffmpeg);
+    final hybridBenchmarks=await runHybridRouteBenchmark(dir,ffmpeg);
     await File('${dir.path}/report.json').writeAsString(const JsonEncoder.withIndent('  ').convert({
       'status':'passed','environment':'Android runtime; emulator timings are not physical-device benchmarks',
-      'exports':rows,'benchmarks':benchmarks,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'arabic_text_aspect':true,'source_unchanged':true
+      'exports':rows,'benchmarks':benchmarks,'hybrid_benchmarks':hybridBenchmarks,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'arabic_text_aspect':true,'source_unchanged':true
     }),flush:true);
     debugPrint('WE_CUT_QA_PASS');
   } catch(error,stack) {

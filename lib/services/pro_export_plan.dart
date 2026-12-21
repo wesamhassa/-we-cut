@@ -59,7 +59,7 @@ class ProExportPlan {
     return audioKbps * durationMs / 8000000 * 1.03;
   }
 
-  List<String> arguments(String input, String output,{int? encoderThreads, String? watermarkPath}) {
+  List<String> arguments(String input, String output,{int? encoderThreads, String? watermarkPath, int sourceEdge=0, int sourceFps=0}) {
     validate();
     if (encoderThreads!=null&&(encoderThreads<1||encoderThreads>2))throw const FormatException('Invalid thread budget');
     if (input.isEmpty || output.isEmpty || input == output) {
@@ -85,7 +85,7 @@ class ProExportPlan {
         if (format == 'webm') ...['-c:v','libvpx-vp9','-deadline','good','-cpu-used','4',
           '-b:v', videoKbps == 0 ? '0' : '${videoKbps}k', if(videoKbps==0)...['-crf','$crf']]
         else if (format == 'avi') ...['-c:v','mpeg4','-q:v','3']
-        else ...H264EncoderPolicy.arguments(crf:crf,videoKbps:videoKbps,maxEdge:maxEdge,fps:fps),
+        else ...H264EncoderPolicy.arguments(crf:crf,videoKbps:videoKbps,maxEdge:maxEdge,fps:fps,sourceEdge:sourceEdge,sourceFps:sourceFps),
         '-pix_fmt','yuv420p',
         if (copyAudio) ...['-c:a','copy']
         else ...['-c:a',format == 'webm' ? 'libopus' : format == 'avi' ? 'libmp3lame' : 'aac','-b:a','${audioKbps}k'],

@@ -8,6 +8,7 @@ class H264EncoderPolicy {
 
   static int candidateKbps({
     required int crf, int maxEdge=0, int fps=0, int videoKbps=0,
+    int sourceEdge=0, int sourceFps=0,
   }) {
     if (crf<18 || crf>40 || maxEdge<0 || maxEdge>3840 ||
         fps<0 || fps>60 || videoKbps<0 || videoKbps>30000 ||
@@ -16,9 +17,13 @@ class H264EncoderPolicy {
     }
     if(videoKbps>0)return videoKbps;
     // Scale a provisional 1080p/30 target; known output edges constrain previews.
-    // Unknown source dimensions/fps use 1920/30 until input probing is integrated.
-    final edge=maxEdge==0?1920:maxEdge;
-    final rate=fps==0?30:fps;
+    // Unknown legacy graph dimensions/fps retain the 1920/30 defaults.
+    // Respect the actual coded source size when known: exports never upscale.
+    // Keep earlier conservative defaults for unknown legacy graph geometry.
+    final source=sourceEdge>0?sourceEdge.clamp(2,3840).toInt():0;
+    final edge=maxEdge==0?(source==0?1920:source):
+        (source==0?maxEdge:math.min(source,maxEdge));
+    final rate=fps==0?(sourceFps>0?sourceFps.clamp(1,60).toInt():30):fps;
     return (6000*math.pow(edge/1920,2)*rate/30*math.pow(2,(23-crf)/6))
         .round().clamp(150,30000).toInt();
   }
@@ -26,6 +31,7 @@ class H264EncoderPolicy {
   static List<String> arguments({
     required int crf, String preset='veryfast', int videoKbps=0,
     int maxEdge=0, int fps=0, bool fixedGop=false,
+    int sourceEdge=0, int sourceFps=0,
     bool useCandidate=candidate,
   }) {
     if (!useCandidate) {
@@ -33,7 +39,7 @@ class H264EncoderPolicy {
         if(videoKbps==0)...['-crf','$crf']else...['-b:v','${videoKbps}k'],
         if(fixedGop)...['-g','30','-keyint_min','30','-sc_threshold','0']];
     }
-    final kbps=candidateKbps(crf:crf,maxEdge:maxEdge,fps:fps,videoKbps:videoKbps);
+    final kbps=candidateKbps(crf:crf,maxEdge:maxEdge,fps:fps,videoKbps:videoKbps,sourceEdge:sourceEdge,sourceFps:sourceFps);
     return ['-c:v','libopenh264','-rc_mode','bitrate','-allow_skip_frames','0',
       '-b:v','${kbps}k','-pix_fmt','yuv420p',if(fixedGop)...['-g','30']];
   }

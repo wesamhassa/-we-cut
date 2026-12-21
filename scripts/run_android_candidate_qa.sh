@@ -38,6 +38,7 @@ while (( SECONDS-started < suite_timeout )); do
 import json,os
 r=json.loads(os.environ["QA_REPORT"])
 assert len(r["exports"])==2 and len(r["formats"])==8 and len(r["benchmarks"])==2
+assert r["implicit_quality"]["target_kbps"]==667 and r["implicit_quality"]["ssim"]>=.90
 assert all(r[key] for key in ("effect","transition","proxy","layers","smart","timeline","watermark","lossless_mask","person_composite","source_unchanged"))
 PY
     echo "Candidate Android runtime passed; no APK or artifact uploaded."

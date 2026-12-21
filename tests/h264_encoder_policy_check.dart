@@ -20,6 +20,11 @@ void main() {
   check(rate(18,1920,30)>rate(23,1920,30),'Quality ordering');
   check(rate(23,854,30)<rate(23,1920,30),'Resolution ordering');
   check(rate(23,1920,30)<rate(23,1920,60),'FPS ordering');
+  check(H264EncoderPolicy.candidateKbps(crf:23,sourceEdge:640,sourceFps:30)==667,'Actual small source rate');
+  check(H264EncoderPolicy.candidateKbps(crf:23,maxEdge:854,sourceEdge:640,sourceFps:30)==667,'No upscale bitrate budget');
+  check(H264EncoderPolicy.candidateKbps(crf:23,sourceEdge:640,sourceFps:60)==1333,'Source FPS is respected');
+  check(H264EncoderPolicy.candidateKbps(crf:23,sourceEdge:640,sourceFps:30,videoKbps:2500)==2500,'Explicit bitrate wins');
+  check(H264EncoderPolicy.arguments(crf:23,sourceEdge:640,sourceFps:30,useCandidate:true).contains('667k'),'Candidate argument uses measured geometry');
   check(rate(18,3840,60)<=30000&&rate(40,144,24)>=150,'Bitrate bounds');
   check(H264EncoderPolicy.maskArguments(useCandidate:true).contains('ffv1')&&
     H264EncoderPolicy.maskArguments(useCandidate:false).contains('0'),'Lossless mask paths');

@@ -89,3 +89,14 @@ Before final approval, match corresponding source and build recipes to each
 native binary, license notices to APK inclusion, review unresolved Maven
 licenses and security advisories, decide distribution model with owner,
 and verify production signing and real device QA.
+
+
+## Parent-POM evidence follow-up (2026-12-21)
+
+The last candidate audit found 136 direct POM declarations and 11
+unresolved coordinates. The updated read-only scanner attempts exact
+cached parent-POM inheritance and separately inventories embedded
+JAR/AAR license and notice hashes. It rejects ambiguous cached parent
+versions and never infers an SPDX identifier from filenames. New
+counts depend on the next CI dependency cache. The pending release
+compliance gate and owner/qualified-review requirements are unchanged.
