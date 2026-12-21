@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -16,20 +17,37 @@ def checked(*args):
     return subprocess.check_output(args, text=True)
 
 
-def generate(directory):
+def generate(directory, uhd_seconds=60):
+    if uhd_seconds not in (60, 300, 600):
+        raise ValueError("Unsupported UHD duration")
     directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        return _generate(directory,uhd_seconds,Path(scratch))
+
+
+def _generate(directory, uhd_seconds, scratch):
     rows = []
-    for height, width, seconds, kbps in ((1080,1920,4,8000),(2160,3840,6,24000)):
+    for height, width, seconds, kbps in ((1080,1920,4,8000),(2160,3840,uhd_seconds,24000)):
         path = directory / f"source_{height}.mp4"
+        # Repeat only the six-second video GOP sequence. Looping compressed
+        # AAC as well would accumulate padding and discontinuities at joins.
+        segment = 6 if height == 2160 else seconds
+        seed = scratch / "seed.mp4" if height == 2160 else path
         vf = (f"drawbox=x=0:y={height*3//4}:w=iw:h=ih-y:color=black:t=fill,"
               "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")
         subprocess.run(["ffmpeg","-v","error","-y","-filter_threads","1",
-            "-f","lavfi","-i",f"testsrc2=s={width}x{height}:r=30:d={seconds}",
-            "-f","lavfi","-i",f"sine=frequency=440:sample_rate=48000:duration={seconds}",
+            "-f","lavfi","-i",f"testsrc2=s={width}x{height}:r=30:d={segment}",
+            "-f","lavfi","-i",f"sine=frequency=440:sample_rate=48000:duration={segment}",
             "-vf",vf,"-c:v","libx264","-preset","veryfast","-b:v",f"{kbps}k",
             "-pix_fmt","yuv420p","-color_range","tv","-colorspace","bt709","-color_trc","bt709",
             "-color_primaries","bt709","-threads","2","-c:a","aac","-b:a","192k",
-            "-movflags","+faststart","-fflags","+bitexact","-shortest",str(path)], check=True)
+            "-movflags","+faststart","-fflags","+bitexact","-shortest",str(seed)], check=True)
+        if height == 2160:
+            subprocess.run(["ffmpeg","-v","error","-xerror","-y","-stream_loop",str(seconds//segment-1),
+                "-i",str(seed),"-f","lavfi","-i",f"sine=frequency=440:sample_rate=48000:duration={seconds}",
+                "-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-b:a","192k",
+                "-movflags","+faststart","-fflags","+bitexact",str(path)],check=True)
+            seed.unlink()
         data = json.loads(checked("ffprobe","-v","error","-show_streams","-of","json",str(path)))
         video = next(s for s in data["streams"] if s["codec_type"]=="video")
         audio = next(s for s in data["streams"] if s["codec_type"]=="audio")
@@ -38,9 +56,11 @@ def generate(directory):
             "avg_frame_rate":"30/1","nb_frames":str(seconds*30)}
         if not all(video.get(k)==v for k,v in expected.items()) or audio["codec_name"]!="aac" or audio["sample_rate"]!="48000":
             raise ValueError(f"Invalid high-resolution fixture: {path}")
+        if any(abs(float(s["duration"])-seconds)>.05 for s in (video,audio)):
+            raise ValueError("Fixture track duration mismatch")
         rows.append({"height":height,"width":width,"seconds":seconds,"frames":seconds*30,
                      "sha256":digest(path),"bytes":path.stat().st_size})
-    manifest = {"recipe":2,"generator":checked("ffmpeg","-version").splitlines()[0],"fixtures":rows}
+    manifest = {"recipe":3,"generator":checked("ffmpeg","-version").splitlines()[0],"fixtures":rows}
     (directory/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
     return manifest
 
@@ -48,5 +68,6 @@ def generate(directory):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("directory",type=Path)
+    parser.add_argument("--uhd-seconds",type=int,choices=(60,300,600),default=60)
     args=parser.parse_args()
-    print(json.dumps(generate(args.directory),sort_keys=True))
+    print(json.dumps(generate(args.directory,args.uhd_seconds),sort_keys=True))

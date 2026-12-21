@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'qa_audio_tone.dart';
@@ -10,7 +11,7 @@ Uint8List signal(double frequency,double gain,double phase){
   }
   return data.buffer.asUint8List();
 }
-void main(){
+Future<void> main() async {
   final original=measureQaTone(signal(440,.125,0));
   final shifted=measureQaTone(signal(440,.125,1.7));
   require(original.toneEnergy>.999&&shifted.toneEnergy>.999,'Phase-safe tone');
@@ -25,5 +26,15 @@ void main(){
     measureQaTone(Uint8List(4));
     throw StateError('Accepted truncated PCM');
   }on FormatException{}
+  final dir=await Directory.systemTemp.createTemp('tone_check_');
+  try {
+    final file=File('${dir.path}/audio.pcm');
+    final stream=file.openWrite();
+    for(var i=0;i<60;i++){stream.add(signal(i==59?880:440,.125,.1));}
+    await stream.close();
+    final windows=await measureQaWindows(file,60);
+    require(windows.length==60&&windows.first.toneEnergy>.999&&windows.last.toneEnergy<.01,'Late signal corruption missed');
+    try{await measureQaWindows(file,61);throw StateError('Short recording accepted');}on FormatException{}
+  } finally {await dir.delete(recursive:true);}
   print('QA audio tone: phase, signal, gain, silence and truncation checks passed.');
 }

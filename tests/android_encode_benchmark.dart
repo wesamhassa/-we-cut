@@ -139,7 +139,9 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
   try {
     for(final height in [1080,2160]) {
       final width=height==1080?1920:3840;
-      final seconds=height==1080?4:6;
+      const uhdSeconds=int.fromEnvironment('WE_CUT_QA_UHD_SECONDS',defaultValue:60);
+      check(const [60,300,600].contains(uhdSeconds),'Unknown endurance profile');
+      final seconds=height==1080?4:uhdSeconds;
       final kbps=height==1080?8000:24000;
       final frames=seconds*30;
       final bandTop=height*4~/5;
@@ -153,8 +155,9 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
           'High-resolution source dimensions/FPS mismatch');
       final referencePcm=File('${dir.path}/source_$height.pcm');
       await ff(['-i',src.path,'-map','0:a:0','-ac','1','-ar','48000','-f','s16le',referencePcm.path]);
-      final referenceTone=measureQaTone(await referencePcm.readAsBytes());
-      check(referenceTone.rms>.05&&referenceTone.rms<.15&&referenceTone.toneEnergy>=.95,
+      final reference=await measureQaWindows(referencePcm,seconds);
+      final referenceTone=reference.first;
+      check(reference.every((t)=>t.rms>.05&&t.rms<.15&&t.toneEnergy>=.95),
           'Host fixture audio signal is invalid');
 
       for(final automatic in [false,true]) {
@@ -219,16 +222,24 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
         await ff(['-i',out.path,'-map','0:a:0','-ac','1','-ar','48000','-f','s16le',pcm.path]);
         final samples=(await pcm.length())~/2;
         check((samples-seconds*48000).abs()<4800,'High-resolution decoded audio duration');
-        final outputTone=measureQaTone(await pcm.readAsBytes());
+        final output=await measureQaWindows(pcm,seconds);
+        final windows=<Map<String,double>>[];
+        for(var index=0;index<output.length;index++){
+          final gain=output[index].rms/reference[index].rms;
+          check(output[index].toneEnergy>=.95&&gain>=.95&&gain<=1.05,
+              'Audio changed at window $index');
+          windows.add({'tone':output[index].toneEnergy,'gain':gain});
+        }
+        final outputTone=output.first;
         final audioGain=outputTone.rms/referenceTone.rms;
-        check(outputTone.toneEnergy>=.95&&audioGain>=.95&&audioGain<=1.05,
-            'High-resolution audio signal or amplitude changed');
+        await pcm.delete();
         final ink=<int>[];
         final markFrame=File('${dir.path}/mark.gray');
         // Confirm that the mark is present, legible and inside its intended
-        // bottom-right region at three distinct frames, not just one thumbnail.
-        for(final fraction in [.15,.50,.85]) {
-          await ff(['-threads','2','-ss','${seconds*fraction}','-i',out.path,
+        // bottom-right region, including both ends of the long video.
+        final checks=height==1080?[.6,2.0,3.4]:[.5,seconds*.15,seconds*.5,seconds*.85,seconds-.5];
+        for(final position in checks) {
+          await ff(['-threads','2','-ss','$position','-i',out.path,
             '-frames:v','1','-vf','crop=iw:${height-bandTop}:0:$bandTop',
             '-f','rawvideo','-pix_fmt','gray',markFrame.path]);
           final pixels=await markFrame.readAsBytes();
@@ -253,7 +264,7 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
           'elapsed_ms':job.elapsed.inMilliseconds,'duration_ms':info.durationMs,
           'real_time_factor':job.elapsed.inMilliseconds/info.durationMs,'ssim':similarity,
           'min_frame_ssim':minimum,'frames':values.length,'samples':samples,'bytes':info.bytes,
-          'source_audio_rms':referenceTone.rms,'source_audio_tone_energy':referenceTone.toneEnergy,
+          'audio_windows':windows,'source_audio_rms':referenceTone.rms,'source_audio_tone_energy':referenceTone.toneEnergy,
           'audio_tone_energy':outputTone.toneEnergy,'audio_gain_ratio':audioGain,
           'fast_start':true,'watermark_ink':ink,'source_sdr_eligible':media.directYuv420Watermark,
           'source_sha256':before.toString(),'encoder_threads':job.encoderThreadsUsed,
@@ -286,7 +297,7 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
       }
       check((await sha256.bind(src.openRead()).first)==before,'High-resolution source changed');
     }
-    return {'rows':rows,'fixture_recipe':2,'active_4k_cancellation':true,'source_unchanged':true};
+    return {'rows':rows,'fixture_recipe':3,'uhd_seconds':const int.fromEnvironment('WE_CUT_QA_UHD_SECONDS',defaultValue:60),'active_4k_cancellation':true,'source_unchanged':true};
   } finally {
     for(final file in created){if(await file.exists())await file.delete();}
     await dir.delete(recursive:true);

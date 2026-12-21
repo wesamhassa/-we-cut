@@ -14,7 +14,9 @@ from pathlib import Path
 root=Path(os.environ["MOCK_ANDROID"])
 args=sys.argv[1:]
 prefix=["shell","run-as","com.wecut.we_cut"]
-if args[:3]==prefix:
+if args[:2]==["shell","getprop"]:
+    print(os.environ.get("QA_EMULATOR","1"))
+elif args[:3]==prefix:
     if args[3:5]==["rm","-rf"]:
         shutil.rmtree(root/args[5],ignore_errors=True)
     elif args[3:5]==["mkdir","-p"]:
@@ -40,9 +42,11 @@ with tempfile.TemporaryDirectory() as tmp:
         data=bytes(range(256))*h
         (fixtures/f"source_{h}.mp4").write_bytes(data)
         records.append({"height":h,"sha256":hashlib.sha256(data).hexdigest()})
-    (fixtures/"manifest.json").write_text(json.dumps({"recipe":2,"fixtures":records}))
+    (fixtures/"manifest.json").write_text(json.dumps({"recipe":3,"fixtures":records}))
     env={**os.environ,"PATH":f"{d}:{os.environ['PATH']}","MOCK_ANDROID":str(android)}
     cmd=["bash",str(ROOT/"scripts/push_android_qa_fixtures.sh"),str(fixtures)]
+    refused=subprocess.run(cmd,env={**env,"QA_EMULATOR":"0"},capture_output=True,text=True)
+    assert refused.returncode==2 and not list(android.iterdir()),"Modified a physical phone"
     valid=subprocess.run(cmd,env=env,capture_output=True,text=True)
     assert valid.returncode==0,valid.stderr
     for h in (1080,2160):

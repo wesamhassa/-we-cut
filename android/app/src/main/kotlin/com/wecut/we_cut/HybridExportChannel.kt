@@ -178,7 +178,7 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
             val inspected = runCatching {
                 val meta = readMetadata(input)
                 require(meta.videoMime == MimeTypes.VIDEO_H264 && meta.audio == audio &&
-                    abs(meta.durationMs - duration) <= max(350L, duration / 100) &&
+                    abs(meta.durationMs - duration) <= 350L &&
                     hardwareSuitable(targetSize(meta, edge), videoKbps * 1000))
                 meta
             }.getOrNull()
@@ -235,7 +235,7 @@ class HybridExportChannel(private val context: Context, messenger: BinaryMesseng
                                 require(actual.width == target.width && actual.height == target.height &&
                                     actual.videoMime == MimeTypes.VIDEO_H264 && actual.audio == job.audio)
                                 require(!actual.audio || actual.audioMime == MimeTypes.AUDIO_AAC)
-                                require(abs(actual.durationMs - meta.durationMs) <= max(350L, meta.durationMs / 100))
+                                require(abs(actual.durationMs - meta.durationMs) <= 350L)
                                 if (actual.fps != null && meta.fps != null) require(abs(actual.fps - meta.fps) <= 1)
                                 // Reject excessive actual file size; do not promise a strict CBR size.
                                 val budget = (job.videoKbps + if (job.audio) job.audioKbps else 0).toDouble() * job.durationMs / 8.0

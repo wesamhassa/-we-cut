@@ -38,6 +38,8 @@ def select(stable, candidate, stable_package, candidate_package):
         require(all(report[k] is True for k in ("arabic_text_aspect","arabic_text_overlay",
                 "clean_output","pre_cancellation","source_unchanged")), "Missing existing QA evidence")
         validate(report)
+    require(stable["high_resolution"]["uhd_seconds"]==candidate["high_resolution"]["uhd_seconds"],
+            "Different lengths of endurance footage")
     size_stable=packaged_size(stable_package,commit)
     size_candidate=packaged_size(candidate_package,commit)
     keys=lambda r:{(x["height"],x["auto"]):x for x in r["high_resolution"]["rows"]}
@@ -58,7 +60,7 @@ def select(stable, candidate, stable_package, candidate_package):
                      "stable_audio_gain_ratio":a["audio_gain_ratio"],"candidate_audio_gain_ratio":b["audio_gain_ratio"],
                      "stable_engine":a["engine"],"candidate_engine":b["engine"]})
     candidate_preferred=quality_pass and size_candidate<size_stable
-    return {"build_commit":commit,"scope":"technical download-size and relative high-resolution QA only",
+    return {"build_commit":commit,"uhd_seconds":stable["high_resolution"]["uhd_seconds"],"scope":"technical download-size and relative high-resolution QA only",
             "technical_preference":"candidate_compact" if candidate_preferred else "stable_compact",
             "relative_quality_pass":quality_pass,"stable_compact_bytes":size_stable,
             "candidate_compact_bytes":size_candidate,"mean_drop_limit":MAX_MEAN_DROP,

@@ -18,10 +18,14 @@ def finite(value):
 
 def validate(report, manifest=None):
     evidence = report["high_resolution"]
-    require(evidence["fixture_recipe"] == 2, "Old or unknown high-resolution fixture recipe")
+    require(evidence["fixture_recipe"] == 3, "Old or unknown high-resolution fixture recipe")
+    length=evidence["uhd_seconds"]
+    require(type(length) is int and length in (60,300,600), "Invalid endurance duration")
     fixture_hashes = {}
     if manifest is not None:
-        require(manifest["recipe"] == 2, "Invalid host fixture manifest")
+        require(manifest["recipe"] == 3, "Invalid host fixture manifest")
+        require(len(manifest["fixtures"])==2 and all(r["seconds"]==(4 if r["height"]==1080 else length)
+                and r["frames"]==r["seconds"]*30 for r in manifest["fixtures"]), "Wrong host duration")
         expected = {r["height"]:r["sha256"] for r in manifest["fixtures"]}
         require(set(expected)=={1080,2160}, "Incomplete host fixture manifest")
     require(evidence["active_4k_cancellation"] is True, "4K live cancellation missing")
@@ -35,7 +39,7 @@ def validate(report, manifest=None):
                 "Invalid resolution/route")
         require((height, automatic) not in seen, "Duplicate resolution/route")
         seen.add((height, automatic))
-        width, seconds, bitrate = (1920, 4, 8000) if height == 1080 else (3840, 6, 24000)
+        width, seconds, bitrate = (1920, 4, 8000) if height == 1080 else (3840, length, 24000)
         require(row["width"] == width and row["fps"] == 30 and row["video_kbps"] == bitrate,
                 "Wrong video geometry/FPS/bitrate request")
         digest = row["source_sha256"]
@@ -51,6 +55,12 @@ def validate(report, manifest=None):
                 finite(row["audio_tone_energy"]) and .95 <= row["audio_tone_energy"] <= 1 and
                 finite(row["audio_gain_ratio"]) and .95 <= row["audio_gain_ratio"] <= 1.05,
                 "Missing or changed audio signal/amplitude")
+        windows=row["audio_windows"]
+        require(type(windows) is list and len(windows)==seconds and
+                all(finite(w["tone"]) and .95<=w["tone"]<=1 and
+                    finite(w["gain"]) and .95<=w["gain"]<=1.05 for w in windows)
+                and windows[0]["tone"]==row["audio_tone_energy"]
+                and windows[0]["gain"]==row["audio_gain_ratio"], "Missing or damaged audio window")
         require(row["hardware_attempted"] is automatic and row["engine"] in ("ffmpeg", "media3")
                 and (automatic or row["engine"] == "ffmpeg"), "Undocumented engine/route")
         require(row["fast_start"] is True, "Missing MP4 fast-start")
@@ -63,7 +73,7 @@ def validate(report, manifest=None):
         require(abs(row["real_time_factor"] - row["elapsed_ms"] / row["duration_ms"]) < .001,
                 "Inconsistent timing")
         ink = row["watermark_ink"]
-        require(type(ink) is list and len(ink) == 3 and
+        require(type(ink) is list and len(ink) == (3 if height==1080 else 5) and
                 all(type(x) is int and width * height * .0002 < x < width * height * .2 for x in ink),
                 "Missing mark at sampled frames")
         sdr = row["source_sdr_eligible"]

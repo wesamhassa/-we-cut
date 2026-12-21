@@ -8,6 +8,12 @@ test -s "$apk"
 case "$expected_packaging" in standard|compact) ;; *) echo "Unknown expected packaging" >&2; exit 2;; esac
 python3 scripts/package_size_experiment.py "$apk" --abi x86_64 --verify-mode "$expected_packaging"
 adb wait-for-device
+# These CI scripts change connectivity and replace an app. Never target a phone.
+if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 &&
+      "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != 1 ]]; then
+  echo "Emulator required; use the isolated phone runner for a physical device" >&2
+  exit 2
+fi
 adb shell settings put system screen_off_timeout 600000
 adb shell wm size 1080x1920
 adb shell wm density 420
@@ -54,7 +60,7 @@ wait_for WE_CUT_QA_HOME_READY 60
 adb exec-out screencap -p > qa-evidence/home.png
 wait_for WE_CUT_QA_EXPORT_READY 90
 adb exec-out screencap -p > qa-evidence/export.png
-wait_for WE_CUT_QA_PASS 420
+wait_for WE_CUT_QA_PASS 900
 for name in report.json arabic-frame.png watermark-frame.png; do
   adb exec-out run-as com.wecut.we_cut cat "app_flutter/WE_CUT/qa/$name" > "qa-evidence/$name"
   test -s "qa-evidence/$name"

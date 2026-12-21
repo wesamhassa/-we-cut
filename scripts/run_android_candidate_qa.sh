@@ -11,6 +11,12 @@ for value in "$stage_timeout" "$suite_timeout"; do
 done
 test -s "$apk"
 adb wait-for-device
+# These CI scripts change connectivity and replace an app. Never target a phone.
+if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 &&
+      "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != 1 ]]; then
+  echo "Emulator required; use the isolated phone runner for a physical device" >&2
+  exit 2
+fi
 adb shell svc wifi disable
 adb shell svc data disable
 adb install -r "$apk"

@@ -15,7 +15,7 @@ class HybridExportPolicy {
   static bool validOutput(ProExportPlan plan, {required int durationMs,
       required bool hasVideo, required bool hasAudio}) =>
       hasVideo && plan.hasAudio == hasAudio &&
-      (durationMs-plan.durationMs).abs() <= (plan.durationMs ~/ 100 > 350 ? plan.durationMs ~/ 100 : 350);
+      (durationMs-plan.durationMs).abs() <= 350;
 
   /// Independent output validation for the reference software route.
   /// Audio extraction from a video can legitimately have a different duration.
@@ -24,8 +24,9 @@ class HybridExportPolicy {
     if (durationMs <= 0 || hasVideo != plan.video ||
         hasAudio != (plan.video ? plan.hasAudio : true)) return false;
     if (!plan.video && !plan.selection) return true;
-    final tolerance = plan.durationMs < 1000 ? 150 :
-        (plan.durationMs ~/ 50 > 500 ? plan.durationMs ~/ 50 : 500);
+    // A percentage window used to accept 12 seconds of missing video on
+    // a ten-minute project. Allow encoder padding without growing with length.
+    final tolerance = plan.durationMs < 1000 ? 150 : 500;
     return (durationMs - plan.durationMs).abs() <= tolerance;
   }
 

@@ -29,6 +29,13 @@ Future<void> main()async{
   check(!HybridExportPolicy.validOutput(plan(),durationMs:4000,hasVideo:true,hasAudio:true),'Wrong duration rejected');
   check(!HybridExportPolicy.validOutput(plan(),durationMs:5000,hasVideo:true,hasAudio:false),'Missing audio rejected');
   check(!HybridExportPolicy.validOutput(plan(),durationMs:5000,hasVideo:false,hasAudio:true),'Missing video rejected');
+  final long=plan(edge:3840,duration:600000);
+  for(final delta in [-11999,-6000,-501,501,11999]){
+    check(!HybridExportPolicy.validSoftwareOutput(long,durationMs:600000+delta,hasVideo:true,hasAudio:true),'Long software duration drift');
+    check(!HybridExportPolicy.validOutput(long,durationMs:600000+delta,hasVideo:true,hasAudio:true),'Long hardware duration drift');
+  }
+  check(HybridExportPolicy.validOutput(long,durationMs:600016,hasVideo:true,hasAudio:true),'Encoder padding');
+  check(HybridExportPolicy.validSoftwareOutput(long,durationMs:599967,hasVideo:true,hasAudio:true),'One-frame rounding');
   check(HybridExportPolicy.nativeProgress(120)==.9,'Hardware progress capped');
   final base=HybridExportPolicy.nativeProgress(70);
   check(HybridExportPolicy.fallbackProgress(base,0)==base,'Fallback never resets progress');

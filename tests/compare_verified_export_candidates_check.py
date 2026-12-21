@@ -9,12 +9,13 @@ from compare_verified_export_candidates import select
 sha="a"*40
 def report(encoder,mean=.98,worst=.97):
     rows=[]
-    for height,width,seconds,kbps in [(1080,1920,4,8000),(2160,3840,6,24000)]:
+    for height,width,seconds,kbps in [(1080,1920,4,8000),(2160,3840,60,24000)]:
         for auto in (False,True):
             rows.append(dict(height=height,width=width,fps=30,video_kbps=kbps,frames=seconds*30,
                 samples=seconds*48000,auto=auto,hardware_attempted=auto,engine="ffmpeg",
                 fast_start=True,ssim=mean,min_frame_ssim=worst,elapsed_ms=seconds*1000,
-                duration_ms=seconds*1000,bytes=100000,real_time_factor=1.0,watermark_ink=[5000]*3,
+                duration_ms=seconds*1000,bytes=100000,real_time_factor=1.0,watermark_ink=[5000]*(3 if height==1080 else 5),
+                audio_windows=[dict(tone=.999,gain=1.0) for _ in range(seconds)],
                 source_sdr_eligible=True,optimized_watermark=True,source_sha256=("a" if height==1080 else "b")*64,
                 encoder_threads=2,rss_baseline_kib=100,rss_sampled_peak_kib=200,rss_samples=10,
                 peak_rss_before_kib=100,peak_rss_after_kib=200,source_audio_rms=.088,
@@ -22,7 +23,7 @@ def report(encoder,mean=.98,worst=.97):
     return dict(build_commit=sha,status="passed",encoder=encoder,packaging="compact",
         native_notice_registry=True,native_notice_count=0 if encoder=="libx264" else 72,
         arabic_text_aspect=True,arabic_text_overlay=True,clean_output=True,pre_cancellation=True,
-        source_unchanged=True,high_resolution=dict(fixture_recipe=2,rows=rows,
+        source_unchanged=True,high_resolution=dict(fixture_recipe=3,uhd_seconds=60,rows=rows,
         active_4k_cancellation=True,source_unchanged=True))
 
 def package(size):

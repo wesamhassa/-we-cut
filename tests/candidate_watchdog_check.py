@@ -43,6 +43,7 @@ def run_case(log, expected_status, expected_message, *, stage_timeout="1", repor
         adb.write_text(
             '#!/usr/bin/env bash\n'
             'printf "%s\\n" "$*" >> "$FAKE_CALLS"\n'
+            'if [[ "$1 $2" == "shell getprop" ]]; then echo 1; fi\n'
             'if [[ "$1 $2" == "logcat -d" ]]; then printf "%s\\n" "$FAKE_LOG"; fi\n'
             'if [[ "$1 $2" == "exec-out run-as" ]]; then\n'
             '  if [[ "$FAKE_RETRIEVAL_FAIL" == 1 ]]; then exit 1; fi\n'
