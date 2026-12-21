@@ -234,6 +234,11 @@ class FFmpegService {
   static Future<File> cleanSpeech({
     required String input,
     bool normalize = true,
+    int targetLufs = -16,
+    bool highPass = false,
+    int humHz = 0,
+    bool compress = false,
+    bool limiter = false,
     bool removeSilence = false,
     double noiseReduction = 0,
     double fadeSeconds = 0,
@@ -246,18 +251,26 @@ class FFmpegService {
       throw ArgumentError('Invalid audio cleanup settings');
     }
     final filters = <String>[];
+    if (highPass) filters.add('highpass=f=80');
+    if (humHz == 50 || humHz == 60) filters.add('bandreject=f=$humHz:t=q:w=8');
     if (noiseReduction > 0) {
       filters.add('afftdn=nr=${noiseReduction.clamp(1.0, 30.0)}');
     }
     if (removeSilence) {
       filters.add('silenceremove=stop_periods=-1:stop_duration=1.5:stop_threshold=-50dB:stop_silence=0.35');
     }
+    if (compress) {
+      filters.add('acompressor=threshold=0.125:ratio=3:attack=15:release=180:makeup=1.5');
+    }
     if (normalize) {
-      filters.add('loudnorm=I=-16:TP=-1.5:LRA=11');
+      filters.add('loudnorm=I=${targetLufs.clamp(-23, -14)}:TP=-1.5:LRA=11');
     }
     if (fadeSeconds > 0) {
       final fade = fadeSeconds.clamp(0.05, 2.0);
       filters.addAll(['afade=t=in:d=$fade', 'areverse', 'afade=t=in:d=$fade', 'areverse']);
+    }
+    if (limiter) {
+      filters.add('alimiter=limit=0.841395:level=false:attack=5:release=80:latency=true');
     }
     if (filters.isEmpty) {
       throw ArgumentError('اختر معالجة واحدة على الأقل.');
