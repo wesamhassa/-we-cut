@@ -1,0 +1,174 @@
+name: Private encrypted WE CUT test build
+on:
+  push:
+    branches: [qa/we-cut-private-test-20261221]
+    paths: ['.github/workflows/private-we-cut-test.yml']
+permissions:
+  contents: read
+jobs:
+  private-test:
+    if: github.ref == 'refs/heads/qa/we-cut-private-test-20261221'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 2a03ebc2f319fdef69e6a4bde43503e788128471
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Generate Android platform files
+        run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
+
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
+
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
+      - name: Install locked dependencies
+        run: |
+          git ls-files --error-unmatch pubspec.lock
+          # flutter create may regenerate the template lock even with --no-pub.
+          git show HEAD:pubspec.lock > pubspec.lock
+          git diff --exit-code -- pubspec.yaml
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+
+      - name: Verify bundled fonts
+        run: python3 scripts/audit_fonts.py --manifest docs/font_provenance.json
+      - name: Isolate test installation from the production app
+        run: |
+          test "$(git rev-parse HEAD)" = '2a03ebc2f319fdef69e6a4bde43503e788128471'
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p=Path("android/app/build.gradle.kts")
+          s=p.read_text()
+          old='applicationId = "com.wecut.we_cut"'
+          assert s.count(old)==1, "Unexpected application ID; refusing test build"
+          p.write_text(s.replace(old,'applicationId = "com.wecut.we_cut.test"'))
+          m=Path("android/app/src/main/AndroidManifest.xml")
+          ns="{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android",ns[1:-1])
+          tree=ET.parse(m)
+          tree.getroot().find("application").set(ns+"label","WE CUT TEST")
+          tree.write(m,encoding="utf-8",xml_declaration=True)
+          PY
+      - name: Build stable engine ARM64 local test APK only
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+      - name: Verify test identity and signature
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          test -s "$apk"
+          python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a --strict
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:)"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.wecut.we_cut.test'"
+          "$signer" verify --print-certs "$apk"
+          sha256sum "$apk"
+          stat -c 'TEST_APK_BYTES %s' "$apk"
+      - name: Encrypt test APK for private owner delivery
+        run: |
+          set -euo pipefail
+          mkdir -p encrypted-output
+          cat > "$RUNNER_TEMP/wecut-test-recipient.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUFY4tUhnFfl+lmP+ClaOHDn0kJjQwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfV0UgQ1VUIHByaXZhdGUgZGV2ZWxvcG1lbnQgdGVzdDAe
+          Fw0yNjEyMjExODEyNTRaFw0yNjEyMjQxODEyNTRaMCoxKDAmBgNVBAMMH1dFIENV
+          VCBwcml2YXRlIGRldmVsb3BtZW50IHRlc3QwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDBZU7MBcU0oaDNrPAv8BVdgyeGV2YSEtCMW2lD8h+vjVSTBa2u
+          l69Hd4x9XwB2u6E7qpEPiFJa256y/XjtN8uCDqgfj41g+SL8+mhlvey+w6PYFCaw
+          3AQwueIDNehDandSWZcaOoHxkS0QJSQ/eKjm+qi1xf8408fe6bhEZK27eGAv3CSZ
+          w+e2LsIF97cXIXtGgF4Q3u/pJq/a3Tz+U5DuOKKns9dzeLhXNrGKQKR+/09zMNxa
+          JelUio6iNYY211ZJoYZeHOS/e08WgOKKnqFiEzEgQnwh9gGux1d02TShM2aLb5lx
+          QB1UI8WNt0W+5Si9D7tzs0w/DSuBvwVcA4XQ+vgYoWuwuF/Shpo49r3W2kDeyxJL
+          zWIblMovh04gCSC8ZaoHDSNa2vwO3p3eI0S0Ex8LAf1TWeljrlYSZ1AJEAAY+ljT
+          mQAF2BerGIFkgUtyuFjyygOhkRwzN/dddeaKDXrLbAFY0WS3S2jvimXLt7prlB0l
+          2jgmvWh3nUPQ2ksCAwEAAaNTMFEwHQYDVR0OBBYEFCAs84CT3sc2noDxGKYjwb+Z
+          HnNoMB8GA1UdIwQYMBaAFCAs84CT3sc2noDxGKYjwb+ZHnNoMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBADTD+Q/NHckzWTWEq8wEuLkUPO9MZr6Q
+          A4ZhecV5xPwG54sDJ9Mj+I7Fuy7wh8Z21eL9S9uvmyNMiJ5Ck/Pn+fRP6GndbMa1
+          pDpXgZt8iVYcQFVzFfNF3QgAWWWTijH0vmBEZb5piuJC5E/VW95SZLKoTjiLKVhd
+          HEoCbEptlkY8Ua2Ff3cSIYgrxvSqQqVpqd2xgkyXzGGljWGuvzK7T7HwEbwmCY+/
+          /Zvwwyh7llGCFxHOj3UooX4wkRK3izr3hh66CQjfQf4ZsrRv9VKEEHGv1wPZUFQD
+          Q2OlcfQsfPvjwiuVsXkSHMszmDZ89tiTKxjkOGb/rGJxMiihA4TO39DTe61wcpbB
+          pvjKsxFYmZ79TCXU5oODLX66NGHRHWeneDQiPQcunzLYqBC7mgQika4Hz+au+XiR
+          0612uomvgBDti12O9+s6ymVBcCnMmGXi/6yCgMiVUM/OxCJfDS2CJPC+cUUyobUt
+          zPDVQGztOSVXI/763OQuMgbFj6Z8F1smyw==
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            -out encrypted-output/wecut-test.apk.cms "$RUNNER_TEMP/wecut-test-recipient.crt"
+          test -s encrypted-output/wecut-test.apk.cms
+          sha256sum encrypted-output/wecut-test.apk.cms
+      - name: Upload encrypted ciphertext only — never a public APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: wecut-private-test-ciphertext
+          path: encrypted-output/wecut-test.apk.cms
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove local test APK
+        if: always()
+        run: rm -rf build/app/outputs/flutter-apk encrypted-output
