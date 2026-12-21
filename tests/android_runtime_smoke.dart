@@ -31,16 +31,17 @@ Future<void> ffmpeg(List<String> args) async {
 }
 
 Future<int> ink(File video,Directory dir,int width,int height,double seconds,
-    {required bool branded, bool cornerOnly=true}) async {
+    {required bool branded, bool cornerOnly=true,double? minAspect}) async {
   final frame=File('${dir.path}/frame.gray');
   try {
     await ffmpeg(['-ss','$seconds','-i',video.path,'-frames:v','1','-f','rawvideo','-pix_fmt','gray',frame.path]);
     final bytes=await frame.readAsBytes();
     require(bytes.length==width*height,'Decoded frame dimensions do not match');
-    var corner=0,elsewhere=0;
+    var corner=0,elsewhere=0,minX=width,maxX=0,minY=height,maxY=0;
     for(var y=0;y<height;y++) {
       for(var x=0;x<width;x++) {
         if(bytes[y*width+x]<=100) continue;
+        if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
         if(x>width*.72 && y>height*.65) {corner++;} else {elsewhere++;}
       }
     }
@@ -49,6 +50,8 @@ Future<int> ink(File video,Directory dir,int width,int height,double seconds,
     } else {
       require(corner+elsewhere==0,'Clean result unexpectedly contains bright pixels');
     }
+    if(minAspect!=null)require(maxX>minX&&maxY>minY&&
+      (maxX-minX+1)/(maxY-minY+1)>=minAspect,'Text overlay aspect ratio distorted');
     return corner+elsewhere;
   } finally {
     if(await frame.exists())await frame.delete();
@@ -65,6 +68,7 @@ Future<void> _check() async {
     await dir.create(recursive:true);
     final rows=<Map<String,Object?>>[];
     File? landscape;
+    File? portrait;
     File? sampleOutput;
     for(final dimensions in [[1280,720],[720,1280]]) {
       final w=dimensions[0],h=dimensions[1];
@@ -76,6 +80,7 @@ Future<void> _check() async {
       final hash=sha256.convert(await source.readAsBytes());
       final media=await ProExportMedia.probe(source);
       require(media.hasAudio&&media.hasVideo,'Synthetic fixture tracks');
+      if(w<h)portrait=source;
       if(w>h) {
         landscape=source;
         runApp(app.WeCutApp(key:const ValueKey('qa_export'),home:ProfessionalExportScreen(source:source,video:true)));
@@ -120,12 +125,15 @@ Future<void> _check() async {
     require(cancellationVerified,'Pre-cancelled export unexpectedly completed');
     final arabic=await FFmpegService.addTextToVideo(input:source.path,text:'بسم الله الرحمن الرحيم',
       fontSize:78,bottomPosition:false);
-    await ink(arabic,dir,1280,720,.8,branded:true,cornerOnly:false);
+    await ink(arabic,dir,1280,720,.8,branded:true,cornerOnly:false,minAspect:2.3);
+    final portraitArabic=await FFmpegService.addTextToVideo(input:portrait!.path,text:'بسم الله الرحمن الرحيم',
+      fontSize:78,bottomPosition:false);
+    await ink(portraitArabic,dir,720,1280,.8,branded:true,cornerOnly:false,minAspect:2.3);
     await ffmpeg(['-ss','0.8','-i',arabic.path,'-frames:v','1','${dir.path}/arabic-frame.png']);
     await ffmpeg(['-ss','0.8','-i',sampleOutput!.path,'-frames:v','1','${dir.path}/watermark-frame.png']);
     await File('${dir.path}/report.json').writeAsString(const JsonEncoder.withIndent('  ').convert({
       'status':'passed','environment':'Android runtime; emulator timings are not physical-device benchmarks',
-      'exports':rows,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'source_unchanged':true
+      'exports':rows,'clean_output':true,'pre_cancellation':true,'arabic_text_overlay':true,'arabic_text_aspect':true,'source_unchanged':true
     }),flush:true);
     debugPrint('WE_CUT_QA_PASS');
   } catch(error,stack) {

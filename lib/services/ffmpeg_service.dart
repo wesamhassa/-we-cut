@@ -1,3 +1,4 @@
+import 'text_overlay_geometry.dart';
 import 'h264_encoder_policy.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -612,20 +613,20 @@ class FFmpegService {
       throw Exception('يرجى إدخال نص صالح لإضافته على الفيديو.');
     }
 
-    final overlayPng = await _renderArabicTextOverlayPng(
+    final overlay = await _renderArabicTextOverlayPng(
       text: cleanText,
       textColor: textColor,
       fontSize: fontSize,
     );
 
+    final overlayPng=overlay.file;
     try {
       final out = await _buildOutputPath('text_video', 'mp4', folder: 'exports');
-      final yPos = bottomPosition ? 'H-h-60' : '(H-h)/2';
+      final graph=TextOverlayGeometry.graph(width:overlay.width,height:overlay.height,bottom:bottomPosition);
 
       final cmd =
           '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${MediaIntakePolicy.inputOptionText} -i "${overlayPng.path}" '
-          '-filter_complex "[1:v][0:v]scale2ref=w=iw*0.86:h=-1[ovr][base];'
-          '[base][ovr]overlay=(W-w)/2:$yPos" '
+          '-filter_complex_threads 1 -filter_complex "$graph" '
           '${H264EncoderPolicy.text(crf:23)} -c:a copy '
           '-movflags +faststart "$out"';
 
@@ -637,7 +638,7 @@ class FFmpegService {
     }
   }
 
-  static Future<File> _renderArabicTextOverlayPng({
+  static Future<({File file,int width,int height})> _renderArabicTextOverlayPng({
     required String text,
     required Color textColor,
     required double fontSize,
@@ -715,7 +716,7 @@ class FFmpegService {
     if (!await pngFile.exists() || await pngFile.length() == 0) {
       throw Exception('تعذر حفظ صورة النص العربي في مساحة عمل التطبيق.');
     }
-    return pngFile;
+    return (file:pngFile,width:canvasWidth.toInt(),height:canvasHeight.toInt());
   }
 
   static String _formatTimestamp(Duration duration) {

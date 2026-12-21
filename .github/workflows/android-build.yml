@@ -183,6 +183,8 @@ jobs:
             dart run tests/pro_export_plan_check.dart
           fi
 
+      - name: Verify text overlay aspect ratio in real FFmpeg
+        run: dart run tests/text_overlay_geometry_check.dart
       - name: Check WE CUT watermark and clean source preservation
         run: |
           if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
