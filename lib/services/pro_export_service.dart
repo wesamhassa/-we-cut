@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'pro_export_plan.dart';
+import 'render_performance_policy.dart';
+import 'person_mask_bridge.dart';
 
 class ProExportMedia {
   const ProExportMedia(this.durationMs, this.hasVideo, this.hasAudio, this.bytes);
@@ -54,8 +56,13 @@ class ProExportJob {
     if (_started) throw StateError('Export already started');
     _started = true;
     File? output;
+    final guard=RenderResourceGuard(PersonMaskBridge.deviceStatus);
     try {
       plan.validate();
+      final estimate=plan.estimatedMb;
+      final policy=await guard.start(estimatedOutputBytes:estimate==null?null:(estimate*1000000).ceil(),onBlocked:(_){
+        final id=_sessionId;if(id!=null)unawaited(FFmpegKit.cancel(id).catchError((Object _){}));
+      });
       if (_cancelled) throw const ProExportCancelled();
       final docs = await getApplicationDocumentsDirectory();
       final directory = Directory(p.join(docs.path, 'WE_CUT', 'exports'));
@@ -66,23 +73,24 @@ class ProExportJob {
       final completed = Completer<FFmpegSession>();
       var last = 0.0;
       final session = await FFmpegKit.executeWithArgumentsAsync(
-        plan.arguments(input.path, output.path),
+        plan.arguments(input.path, output.path,encoderThreads:policy.encoderThreads),
         (session) { if (!completed.isCompleted) completed.complete(session); },
         null,
         (stats) {
-          if (_cancelled || _finished) return;
+          if (_cancelled || _finished || guard.failure!=null) return;
           final value = (stats.getTime() / plan.durationMs).clamp(0.0, 0.99).toDouble();
           if (value > last) { last = value; progress(value); }
         },
       );
       _sessionId = session.getSessionId();
-      if (_cancelled && !completed.isCompleted) {
+      if ((_cancelled || guard.failure!=null) && !completed.isCompleted) {
         try { await FFmpegKit.cancel(_sessionId!); } catch (_) {
           // Still await native completion before cleaning the output.
         }
       }
       final finished = await completed.future;
       _sessionId = null;
+      guard.check();
       final code = await finished.getReturnCode();
       if (_cancelled || ReturnCode.isCancel(code)) throw const ProExportCancelled();
       if (!ReturnCode.isSuccess(code)) {
@@ -94,6 +102,7 @@ class ProExportJob {
       if (plan.video ? !result.hasVideo : !result.hasAudio) {
         throw Exception('الملف الناتج لا يحتوي على المسار المطلوب.');
       }
+      guard.check();
       if (_cancelled) throw const ProExportCancelled();
       _finished = true;
       progress(1.0);
@@ -104,6 +113,7 @@ class ProExportJob {
       }
       rethrow;
     } finally {
+      guard.close();
       _finished = true;
       _sessionId = null;
     }

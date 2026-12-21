@@ -265,29 +265,31 @@ class TimelineProxyRequest {
       throw const FormatException('Invalid proxy slice');
     }
   }
-  List<String> arguments(String output){
+  List<String> arguments(String output,{int encoderThreads=2}){
     validate();
+    if(encoderThreads<1||encoderThreads>2)throw const FormatException('Invalid thread budget');
     if(output.isEmpty||output==file)throw const FormatException('Invalid proxy output');
     return ['-y','-filter_threads','1','-threads','1','-ss',timelineSeconds(sourceStart),'-t',timelineSeconds(frames+2),'-i',file,
       '-map','0:v:0','-an','-sn','-dn','-vf',
       "setpts=PTS-STARTPTS,fps=30:start_time=0,scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${timelineSeconds(frames)},trim=end_frame=$frames,settb=1/30,setpts=N,fps=30",
       '-frames:v','$frames','-c:v','libx264','-preset','ultrafast','-crf','27','-g','30','-keyint_min','30','-sc_threshold','0',
-      '-threads','2','-pix_fmt','yuv420p','-movflags','+faststart',output];
+      '-threads','$encoderThreads','-pix_fmt','yuv420p','-movflags','+faststart',output];
   }
 }
 
 /// All intervals, including preview slices, are in output frames. Every
 /// video segment is normalized to 30 fps and each audio interval to 48 kHz.
 class TimelineRenderPlan {
-  TimelineRenderPlan({required this.project,required this.originalCanvas,this.previewStart,this.previewMaxEdge,this.audioBypass=false});
+  TimelineRenderPlan({required this.project,required this.originalCanvas,this.previewStart,this.previewMaxEdge,this.audioBypass=false,this.previewFrameLimit=180});
   final TimelineProject project;
   final LayerCanvas originalCanvas;
   final int? previewStart,previewMaxEdge;
   final bool audioBypass;
+  final int previewFrameLimit;
   bool get needsLoudnessAnalysis=>!preview&&project.master.target!=TimelineLoudnessTarget.off;
   bool get preview=>previewStart!=null;
   int get start=>previewStart??0;
-  int get frames=>preview?math.min(6*timelineFps,project.duration-start):project.duration;
+  int get frames=>preview?math.min(previewFrameLimit,project.duration-start):project.duration;
   int get durationMs=>timelineMs(frames);
   LayerCanvas get canvas{
     final full=switch(project.aspect){
@@ -302,7 +304,7 @@ class TimelineRenderPlan {
   }
   void validate(){
     project.validate();
-    if((audioBypass&&!preview)||(previewMaxEdge!=null&&(!preview||previewMaxEdge!<144||previewMaxEdge!>720||previewMaxEdge!.isOdd))||
+    if(previewFrameLimit<timelineMinFrames||previewFrameLimit>180||(!preview&&previewFrameLimit!=180)||(audioBypass&&!preview)||(previewMaxEdge!=null&&(!preview||previewMaxEdge!<144||previewMaxEdge!>720||previewMaxEdge!.isOdd))||
       start<0||frames<timelineMinFrames||start+frames>project.duration||
       canvas.width<72||canvas.height<72||canvas.width>1280||canvas.height>1280||canvas.width.isOdd||canvas.height.isOdd){
       throw const FormatException('نطاق معاينة أو أبعاد غير صالحة.');
@@ -400,8 +402,9 @@ class TimelineRenderPlan {
     filters.add('[$mix]${project.master.loudnessExpression(analysis:true)}[measure]');
     return [...args,'-filter_complex',filters.join(';'),'-map','[measure]','-vn','-sn','-dn','-f','null','-'];
   }
-  List<String> arguments(String output,{Map<String,String> titleImages=const {},Map<String,String> proxies=const {},TimelineLoudnessMeasurement? measurement}){
+  List<String> arguments(String output,{Map<String,String> titleImages=const {},Map<String,String> proxies=const {},TimelineLoudnessMeasurement? measurement,int encoderThreads=2}){
     validate();
+    if(encoderThreads<1||encoderThreads>2)throw const FormatException('Invalid thread budget');
     if(needsLoudnessAnalysis&&measurement==null)throw const FormatException('يجب قياس المزيج الكامل قبل التصدير.');
     if(measurement!=null){if(!needsLoudnessAnalysis)throw const FormatException('Unexpected loudness measurement');measurement.validate();}
     if((!preview&&proxies.isNotEmpty)||proxies.keys.any((key)=>!proxyRequests.any((r)=>r.key==key))||
@@ -513,7 +516,7 @@ class TimelineRenderPlan {
       'apad','atrim=end_sample=$samples','asetpts=N/SR/TB'];
     filters.add('${chain.join(',')}[outa]');
     args.addAll(['-filter_complex',filters.join(';'),'-map','[$lastVideo]','-map','[outa]',
-      '-c:v','libx264','-preset','veryfast','-crf',preview?'28':'23','-threads','2','-pix_fmt','yuv420p',
+      '-c:v','libx264','-preset','veryfast','-crf',preview?'28':'23','-threads','$encoderThreads','-pix_fmt','yuv420p',
       '-c:a','aac','-ar','48000','-b:a','160k','-t',timelineSeconds(frames),'-movflags','+faststart',output]);
     return args;
   }

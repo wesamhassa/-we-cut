@@ -52,13 +52,14 @@ class ProExportPlan {
     return audioKbps * durationMs / 8000000 * 1.03;
   }
 
-  List<String> arguments(String input, String output) {
+  List<String> arguments(String input, String output,{int? encoderThreads}) {
     validate();
+    if (encoderThreads!=null&&(encoderThreads<1||encoderThreads>2))throw const FormatException('Invalid thread budget');
     if (input.isEmpty || output.isEmpty || input == output) {
       throw const FormatException('Input and output must differ');
     }
     String sec(int ms) => (ms / 1000).toStringAsFixed(3);
-    final args = <String>['-y', if (selection) ...['-ss', sec(startMs)], '-i', input,
+    final args = <String>['-y', if(encoderThreads!=null)...['-filter_threads','1','-threads','$encoderThreads'], if (selection) ...['-ss', sec(startMs)], '-i', input,
       if (selection) ...['-t', sec(durationMs)]];
     if (video) {
       // Bound the long edge without upscaling; ensure H.264-even dimensions.
@@ -82,6 +83,6 @@ class ProExportPlan {
         if (format == 'm4a') ...['-movflags', '+faststart'],
       ]);
     }
-    return [...args, output];
+    return [...args, if(encoderThreads!=null)...['-threads','$encoderThreads'], output];
   }
 }

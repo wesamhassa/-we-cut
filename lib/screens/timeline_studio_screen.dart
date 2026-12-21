@@ -9,6 +9,7 @@ import '../services/layer_render_plan.dart';
 import '../services/effects_plan.dart';
 import '../services/effects_render_service.dart';
 import '../services/person_mask_bridge.dart';
+import '../services/render_performance_policy.dart';
 import '../services/timeline_preview_cache.dart';
 import '../services/timeline_audio_processing.dart';
 import '../services/waveform_service.dart';
@@ -523,23 +524,28 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
     final snapshot=project,cursor=_playhead,canvas=_canvas!;
     var mode=_previewMode;
     TimelineRenderPlan? plan;
+    var previewLimit=180;
     try{
       setState((){_picking=true;_previewInfo='';});
       try{
         await flushDraft();
-        if(preview&&mode==TimelinePreviewMode.automatic){
-          var preferEconomy=false;
-          try{preferEconomy=(await PersonMaskBridge.deviceStatus()).preferEconomy;}catch(_){}
-          mode=mode.resolve(preferEconomy:preferEconomy);
+        if(preview){
+          PersonDeviceStatus? status;
+          try{status=await PersonMaskBridge.deviceStatus();}catch(_){}
+          final block=RenderPerformancePolicy.blocked(status);
+          if(block!=null)throw block;
+          final policy=RenderPerformancePolicy.fromStatus(status);
+          mode=mode.resolve(preferEconomy:policy.economy);
+          previewLimit=mode==TimelinePreviewMode.economy?90:180;
         }
         plan=TimelineRenderPlan(project:snapshot,originalCanvas:canvas,
           previewStart:preview?cursor.clamp(0,math.max(0,snapshot.duration-timelineMinFrames)).toInt():null,
-          previewMaxEdge:preview?mode.edge:null,audioBypass:preview&&audioBypass);
+          previewMaxEdge:preview?mode.edge:null,audioBypass:preview&&audioBypass,previewFrameLimit:previewLimit);
         plan.validate();
       }finally{if(mounted)setState(()=>_picking=false);}
       if(!mounted||locked||plan==null)return;
       final ready=plan;
-      if(preview)setState(()=>_previewInfo='${audioBypass?'قبل المعالجة الصوتية':'بعد المعالجة الصوتية'} · ${mode.label} · ${ready.canvas.width} × ${ready.canvas.height}');
+      if(preview)setState(()=>_previewInfo='${audioBypass?'قبل المعالجة الصوتية':'بعد المعالجة الصوتية'} · ${mode.label} · ${ready.canvas.width} × ${ready.canvas.height} · ${(ready.durationMs/1000).toStringAsFixed(1)} ث');
       await render(preview,(job,progress)=>job.timeline(ready,progress,useProxies:preview&&mode.useProxies,
         notice:(value){if(mounted)setState(()=>_previewInfo=preview?'${audioBypass?'قبل المعالجة':'بعد المعالجة'} · ${mode.label} — $value':value);}));
     }catch(e){if(mounted)setState(()=>message='تعذر تجهيز المشروع: $e');}
@@ -652,9 +658,10 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
             onChanged:locked?null:(mode){if(mode!=null)setState((){_previewMode=mode;_previewInfo='';});})),
           IconButton(onPressed:locked?null:_clearPreviewCache,tooltip:'تنظيف ذاكرة المعاينة',icon:const Icon(Icons.delete_sweep_outlined)),
         ]),
+        if(_previewMode==TimelinePreviewMode.automatic||_previewMode==TimelinePreviewMode.economy)const Text('المعاينة الاقتصادية 3 ثوانٍ؛ المتوازنة حتى 6 ثوانٍ. دقة التصدير لا تتأثر.',style:TextStyle(fontSize:12)),
         if(_previewInfo.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text(_previewInfo)),
         OutlinedButton.icon(onPressed:locked?null:()=>_renderTimeline(true),icon:const Icon(Icons.play_circle_outline),
-          label:Text(_hasAudioProcessing?'معاينة بعد المعالجة (حتى 6 ثوانٍ)':'معاينة سريعة من المؤشر (حتى 6 ثوانٍ)')),
+          label:Text(_hasAudioProcessing?'معاينة بعد المعالجة':'معاينة سريعة من المؤشر')),
         if(_hasAudioProcessing)OutlinedButton.icon(onPressed:locked?null:()=>_renderTimeline(true,audioBypass:true),
           icon:const Icon(Icons.compare_arrows),label:const Text('معاينة قبل معالجة الصوت')),
         FilledButton.icon(onPressed:locked?null:()=>_renderTimeline(false),icon:const Icon(Icons.check),

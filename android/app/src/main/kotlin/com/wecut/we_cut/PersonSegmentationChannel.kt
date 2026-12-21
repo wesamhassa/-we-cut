@@ -48,7 +48,11 @@ class PersonSegmentationChannel(context: Context, messenger: BinaryMessenger) {
                     "deviceStatus" -> {
                         val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
                         val activity = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                        val memory = ActivityManager.MemoryInfo().also { activity.getMemoryInfo(it) }
                         result.success(mapOf("availableBytes" to StatFs(app.cacheDir.absolutePath).availableBytes,
+                            "availableMemoryBytes" to memory.availMem, "memoryPressure" to memory.lowMemory,
+                            "cpuCount" to Runtime.getRuntime().availableProcessors(),
+                            "thermalSevere" to (Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE),
                             "powerSave" to power.isPowerSaveMode, "lowRam" to activity.isLowRamDevice,
                             "thermalCritical" to (Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL)))
                     }

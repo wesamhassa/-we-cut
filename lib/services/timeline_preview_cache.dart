@@ -89,6 +89,7 @@ class TimelinePreviewCacheSession {
     else if(type==FileSystemEntityType.link){await Link(file.path).delete();}
   }
   Future<void> _discard(String key)async{
+    _protected.remove(key);
     await _delete(_metadata(key));await _delete(_media(key));await _delete(part(key));
   }
   Future<void> _cleanIncomplete()async{
@@ -128,6 +129,8 @@ class TimelinePreviewCacheSession {
     final bytes=await tmp.length();
     if(bytes<=0||bytes>_cache.maxBytes)throw StateError('Preview cache budget exceeded');
     final sha=await recoveryDigest(tmp);
+    // Enforce the total budget even when all existing entries are pinned.
+    await _makeRoom(key,bytes);
     await _delete(_metadata(key));
     await _delete(_media(key));
     final file=await tmp.rename(_media(key).path);
@@ -137,6 +140,27 @@ class TimelinePreviewCacheSession {
     // Keep in-use artifacts pinned until the renderer is done.
     await prune();
     return file;
+  }
+  void releasePins(){if(_closed)throw StateError('Closed preview cache');_protected.clear();}
+  Future<void> _makeRoom(String incoming,int incomingBytes)async{
+    final entries=<({String key,int bytes,DateTime accessed})>[];
+    var used=incomingBytes,count=1;
+    await for(final entity in _cache.root.list(followLinks:false)){
+      if(entity is! File)continue;
+      final m=_owned.firstMatch(p.basename(entity.path));
+      if(m==null||m.group(2)!='mp4'||m.group(1)==incoming)continue;
+      final stat=await entity.stat(),key=m.group(1)!;
+      used+=stat.size;count++;entries.add((key:key,bytes:stat.size,accessed:stat.modified));
+    }
+    final pinned=entries.where((e)=>_protected.contains(e.key));
+    if(pinned.fold<int>(incomingBytes,(n,e)=>n+e.bytes)>_cache.maxBytes||pinned.length+1>_cache.maxEntries)throw StateError('Preview cache capacity is reserved by active proxies');
+    entries.sort((a,b)=>a.accessed.compareTo(b.accessed));
+    for(final e in entries){
+      if(used<=_cache.maxBytes&&count<=_cache.maxEntries)break;
+      if(_protected.contains(e.key))continue;
+      await _discard(e.key);used-=e.bytes;count--;
+    }
+    if(used>_cache.maxBytes||count>_cache.maxEntries)throw StateError('Preview cache capacity is reserved by active proxies');
   }
   Future<void> abort(String key)async{_check(key);await _delete(part(key));}
   Future<void> prune()async{

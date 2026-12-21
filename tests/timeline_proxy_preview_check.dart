@@ -63,7 +63,10 @@ Future<void> main(List<String> args)async{
     await f1.writeAsBytes(List<int>.filled(40,9),flush:true);
     check(await session.lookup(k1)==null,'Rejects same-size damaged cache payload');
     await save(k1);await Future<void>.delayed(const Duration(milliseconds:20));
-    await save(k2);await Future<void>.delayed(const Duration(milliseconds:20));await save(k3);
+    await save(k2);await Future<void>.delayed(const Duration(milliseconds:20));
+    await reject(()async{await save(k3);}); // pinned media cannot exceed the hard published cache budget
+    await session.abort(k3);session.releasePins();
+    await save(k3);
     await session.part(k4).writeAsBytes([1,2,3],flush:true);
     await session.close();
     session=await store.open();

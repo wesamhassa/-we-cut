@@ -194,6 +194,14 @@ jobs:
       - name: Check portable timeline projects, media integrity and backup recovery
         run: dart run tests/timeline_project_package_check.dart
 
+      - name: Check adaptive performance, cache budget and large timeline stress
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            dart run tests/render_performance_check.dart --smoke
+          else
+            dart run tests/render_performance_check.dart
+          fi
+
       - name: Set up Python for real model inference
         uses: actions/setup-python@v5
         with:

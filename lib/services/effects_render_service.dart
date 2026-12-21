@@ -20,6 +20,7 @@ import 'multitrack_timeline.dart';
 import 'timeline_title_renderer.dart';
 import 'timeline_preview_cache.dart';
 import 'timeline_audio_processing.dart';
+import 'render_performance_policy.dart';
 
 /// Optional capability probe. Null means this native build did not report its
 /// filters; actual execution still validates the outcome and reports errors.
@@ -40,8 +41,9 @@ class EffectsCapabilities {
 
 /// Preview-only storage is private and can be cleared independently of projects.
 class TimelinePreviewStorage {
-  static Future<TimelinePreviewCache> cache()async=>TimelinePreviewCache(
-    Directory(p.join((await getTemporaryDirectory()).path,'wecut_timeline_preview_v1')));
+  static Future<TimelinePreviewCache> cache({RenderPerformancePolicy? policy})async=>TimelinePreviewCache(
+    Directory(p.join((await getTemporaryDirectory()).path,'wecut_timeline_preview_v1')),
+    maxBytes:policy?.cacheBytes??192*mib,maxEntries:policy?.cacheEntries??48);
   static Future<void> clear()async{
     final session=await (await cache()).open();
     try{await session.clear();}finally{await session.close();}
@@ -53,6 +55,11 @@ class EffectsRenderJob {
   int? _sessionId;
   String? _maskJobId;
   bool _cancelled=false, _started=false, _finished=false;
+
+  void _cancelResourceSession(RenderResourceException _) {
+    final id=_sessionId;
+    if(id!=null)unawaited(FFmpegKit.cancel(id).catchError((Object _){}));
+  }
 
   Future<void> cancel() async {
     if (_finished) return;
@@ -72,7 +79,15 @@ class EffectsRenderJob {
       {bool useProxies=false,void Function(String)? notice}) async {
     plan.validate();
     if(_started||_sessionId!=null)throw StateError('Renderer already active');
+    PersonDeviceStatus? status;
+    try{status=await PersonMaskBridge.deviceStatus();}catch(_){}
+    final block=RenderPerformancePolicy.blocked(status);
+    if(block!=null)throw block;
+    final policy=RenderPerformancePolicy.fromStatus(status);
+    final encoderThreads=policy.encoderThreads;
+    if(_cancelled)throw const ProExportCancelled();
     final identity=await TimelinePreviewIdentity.capture(plan.project);
+    if(!plan.preview)notice?.call(policy.economy?'معالجة اقتصادية دون تغيير دقة التصدير.':'معالجة متوازنة دون تغيير دقة التصدير.');
     if(!plan.preview){
       TimelineLoudnessMeasurement? measurement;
       if(plan.needsLoudnessAnalysis){
@@ -85,24 +100,19 @@ class EffectsRenderJob {
           'القياس: ${measurement.integrated.toStringAsFixed(1)} LUFS · الهدف ${plan.project.master.target.lufs} LUFS');
       }
       final part=plan.needsLoudnessAnalysis ? .25 : 0.0;
-      final result=await _timelineRender(plan,(v)=>progress(part+(1-part)*v),const {},measurement:measurement);
+      final result=await _timelineRender(plan,(v)=>progress(part+(1-part)*v),const {},measurement:measurement,encoderThreads:encoderThreads);
       try{await identity.verify();return result;}
       catch(_){try{await result.delete();}catch(_){}rethrow;}
     }
-    // Native resource telemetry is optional on non-Android test hosts.
-    PersonDeviceStatus? status;
-    try{status=await PersonMaskBridge.deviceStatus();}catch(_){}
-    if(_cancelled)throw const ProExportCancelled();
-    if(status?.thermalCritical==true)throw StateError('حرارة الجهاز مرتفعة جدًا؛ انتظر قبل المعاينة.');
-    if(status!=null&&status.availableBytes<48*1024*1024){
+    if(policy.cacheBytes==0){
       notice?.call('المساحة منخفضة: معاينة مباشرة دون ذاكرة مؤقتة.');
-      return _timelineRender(plan,progress,const {});
+      return _timelineRender(plan,progress,const {},encoderThreads:encoderThreads);
     }
     TimelinePreviewCacheSession? cache;
-    try{cache=await (await TimelinePreviewStorage.cache()).open();}catch(_){}
+    try{cache=await (await TimelinePreviewStorage.cache(policy:policy)).open();}catch(_){}
     if(cache==null){
       notice?.call('الذاكرة المؤقتة غير متاحة: معاينة مباشرة.');
-      return _timelineRender(plan,progress,const {});
+      return _timelineRender(plan,progress,const {},encoderThreads:encoderThreads);
     }
     File? result;
     try{
@@ -133,7 +143,7 @@ class EffectsRenderJob {
         else{
           try{
             await identity.verify();
-            await _personStage(r.arguments(cache.part(proxyKey).path),r.durationMs,
+            await _personStage(r.arguments(cache.part(proxyKey).path,encoderThreads:encoderThreads),r.durationMs,
               (v)=>report(prep*(i+v)/requests.length),'تعذر إنشاء النسخة الخفيفة.');
             final media=await ProExportMedia.probe(cache.part(proxyKey));
             if(!media.hasVideo||media.hasAudio||(media.durationMs-r.durationMs).abs()>70){
@@ -145,6 +155,7 @@ class EffectsRenderJob {
           }catch(e){
             try{await cache.abort(proxyKey);}catch(_){}
             if(_cancelled||e is ProExportCancelled)throw const ProExportCancelled();
+            if(e is RenderResourceException)rethrow;
             // Recheck source before falling back, never cache changed media.
             await identity.verify();fallbacks++;
           }
@@ -155,7 +166,8 @@ class EffectsRenderJob {
       await identity.verify();
       notice?.call(requests.isEmpty?'معاينة مباشرة من الملفات الأصلية.':
         'نسخ خفيفة: $hits محفوظة، $created جديدة، $fallbacks من الأصل.');
-      result=await _timelineRender(plan,(v)=>report(prep+(1-prep)*v),proxies);
+      result=await _timelineRender(plan,(v)=>report(prep+(1-prep)*v),proxies,encoderThreads:encoderThreads);
+      cache.releasePins();
       await identity.verify();
       try{
         await result.copy(cache.part(key).path);
@@ -168,7 +180,7 @@ class EffectsRenderJob {
     }finally{try{await cache.close();}catch(_){}}
   }
 
-  Future<File> _timelineRender(TimelineRenderPlan plan,void Function(double) progress,Map<String,String> proxies,{TimelineLoudnessMeasurement? measurement}) async {
+  Future<File> _timelineRender(TimelineRenderPlan plan,void Function(double) progress,Map<String,String> proxies,{TimelineLoudnessMeasurement? measurement,int encoderThreads=2}) async {
     Directory? temp;
     try{
       final images=<String,String>{};
@@ -182,7 +194,7 @@ class EffectsRenderJob {
           images[title.id]=file.path;
         }
       }
-      return await _render((output)=>plan.arguments(output,titleImages:images,proxies:proxies,measurement:measurement),plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
+      return await _render((output)=>plan.arguments(output,titleImages:images,proxies:proxies,measurement:measurement,encoderThreads:encoderThreads),plan.durationMs,plan.preview,progress,expectAudio:true,checkDuration:true);
     }finally{if(temp!=null){try{await temp.delete(recursive:true);}catch(_){}}}
   }
 
@@ -225,22 +237,27 @@ class EffectsRenderJob {
 
   Future<FFmpegSession> _personStage(List<String> arguments,int stageMs,void Function(double) progress,String failure) async {
     if(_cancelled)throw const ProExportCancelled();
-    final completed=Completer<FFmpegSession>();
-    final session=await FFmpegKit.executeWithArgumentsAsync(arguments,
-      (session){if(!completed.isCompleted)completed.complete(session);},null,(stats){
-        if(!_cancelled)progress((stats.getTime()/stageMs).clamp(0.0,.99).toDouble());
-      });
-    _sessionId=session.getSessionId();
-    if(_cancelled&&!completed.isCompleted){try{await FFmpegKit.cancel(_sessionId!);}catch(_){}}
-    final result=await completed.future;
-    _sessionId=null;
-    if(_cancelled)throw const ProExportCancelled();
-    if(!ReturnCode.isSuccess(await result.getReturnCode())){
-      final log=await result.getLogsAsString()??'';
-      throw Exception('$failure ${log.length>400?log.substring(log.length-400):log}');
-    }
-    progress(1);
-    return result;
+    final guard=RenderResourceGuard(PersonMaskBridge.deviceStatus);
+    try{
+      await guard.start(onBlocked:_cancelResourceSession);
+      if(_cancelled)throw const ProExportCancelled();
+      final completed=Completer<FFmpegSession>();
+      final session=await FFmpegKit.executeWithArgumentsAsync(arguments,
+        (session){if(!completed.isCompleted)completed.complete(session);},null,(stats){
+          if(!_cancelled&&guard.failure==null)progress((stats.getTime()/stageMs).clamp(0.0,.99).toDouble());
+        });
+      _sessionId=session.getSessionId();
+      if((_cancelled||guard.failure!=null)&&!completed.isCompleted){try{await FFmpegKit.cancel(_sessionId!);}catch(_){}}
+      final result=await completed.future;
+      _sessionId=null;guard.check();
+      if(_cancelled)throw const ProExportCancelled();
+      if(!ReturnCode.isSuccess(await result.getReturnCode())){
+        final log=await result.getLogsAsString()??'';
+        throw Exception('$failure ${log.length>400?log.substring(log.length-400):log}');
+      }
+      progress(1);
+      return result;
+    }finally{guard.close();_sessionId=null;}
   }
 
   Future<void> _checkPersonResources(int needed)async{
@@ -344,7 +361,9 @@ class EffectsRenderJob {
     if(_started) throw StateError('Renderer already used');
     _started=true;
     File? output;
+    final guard=RenderResourceGuard(PersonMaskBridge.deviceStatus);
     try {
+      await guard.start(onBlocked:_cancelResourceSession);
       if(_cancelled) throw const ProExportCancelled();
       final docs=await getApplicationDocumentsDirectory();
       final dir=Directory(p.join(docs.path,'WE_CUT',preview?'preview':'exports'));
@@ -355,16 +374,16 @@ class EffectsRenderJob {
       var last=0.0;
       final session=await FFmpegKit.executeWithArgumentsAsync(arguments(output.path),
         (session){if(!completed.isCompleted) completed.complete(session);},null,(stats){
-          if(_cancelled||_finished) return;
+          if(_cancelled||_finished||guard.failure!=null) return;
           final fraction=(stats.getTime()/durationMs).clamp(0.0,0.99).toDouble();
           if(fraction>last){last=fraction;progress(fraction);}
         });
       _sessionId=session.getSessionId();
-      if(_cancelled&&!completed.isCompleted){
+      if((_cancelled||guard.failure!=null)&&!completed.isCompleted){
         try{await FFmpegKit.cancel(_sessionId!);}catch(_){}
       }
       final done=await completed.future;
-      _sessionId=null;
+      _sessionId=null;guard.check();
       final code=await done.getReturnCode();
       if(_cancelled||ReturnCode.isCancel(code)) throw const ProExportCancelled();
       if(!ReturnCode.isSuccess(code)){
@@ -376,6 +395,7 @@ class EffectsRenderJob {
           (checkDuration&&(result.durationMs-durationMs).abs()>250)){
         throw Exception('الملف الناتج غير صالح أو مدته لا تطابق المشروع.');
       }
+      guard.check();
       if(_cancelled) throw const ProExportCancelled();
       _finished=true;
       progress(1);
@@ -384,6 +404,7 @@ class EffectsRenderJob {
       if(output!=null){try{if(await output.exists())await output.delete();}catch(_){}}
       rethrow;
     }finally{
+      guard.close();
       _finished=true;
       _sessionId=null;
     }

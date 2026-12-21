@@ -1,13 +1,9 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'person_isolation_plan.dart';
+import 'render_performance_policy.dart';
+export 'render_performance_policy.dart' show PersonDeviceStatus;
 
-class PersonDeviceStatus {
-  const PersonDeviceStatus(this.availableBytes,this.powerSave,this.lowRam,this.thermalCritical);
-  final int availableBytes;
-  final bool powerSave,lowRam,thermalCritical;
-  bool get preferEconomy=>powerSave||lowRam;
-}
 class PersonMaskBridge {
   static const _channel=MethodChannel('com.wecut/person_segmentation');
   static final _progress=<String,void Function(double)>{};
@@ -19,7 +15,10 @@ class PersonMaskBridge {
     final data=await _channel.invokeMapMethod<String,dynamic>('deviceStatus');
     final bytes=data?['availableBytes'];
     if(bytes is! int||bytes<0)throw StateError('Could not determine device storage');
-    return PersonDeviceStatus(bytes,data?['powerSave']==true,data?['lowRam']==true,data?['thermalCritical']==true);
+    final memory=data?['availableMemoryBytes'],cpus=data?['cpuCount'];
+    return PersonDeviceStatus(bytes,data?['powerSave']==true,data?['lowRam']==true,data?['thermalCritical']==true,
+      availableMemoryBytes:memory is int&&memory>=0?memory:null,cpuCount:cpus is int&&cpus>0?cpus:null,
+      memoryPressure:data?['memoryPressure']==true,thermalSevere:data?['thermalSevere']==true);
   }
   static Future<int> segment(String id,String input,String output,PersonIsolationPlan plan,void Function(double) report)async{
     if(!_listening){
