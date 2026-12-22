@@ -269,7 +269,7 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
           'fast_start':true,'watermark_ink':ink,'source_sdr_eligible':media.directYuv420Watermark,
           'source_sha256':before.toString(),'encoder_threads':job.encoderThreadsUsed,
           'rss_baseline_kib':rssBaseline,'rss_sampled_peak_kib':rssPeak,'rss_samples':rssSamples,
-          'optimized_watermark':job.optimizedWatermark,'peak_rss_before_kib':peakBefore??0,
+          'optimized_watermark':job.optimizedWatermark,'identity_scale_bypassed':job.bypassedIdentityScale,'peak_rss_before_kib':peakBefore??0,
           'peak_rss_after_kib':peakAfter??0});
         await out.delete();created.remove(out);
       }

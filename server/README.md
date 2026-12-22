@@ -1,2 +1,5 @@
 # WE CUT speech server
 Deploy the server directory as a Docker service behind HTTPS. Set WECUT_TOKEN to a random secret at least 32 characters; do not commit it. Default model small, CPU int8. Enter the HTTPS base URL and token in the Android transcript panel. The raw recording is uploaded only after consent. Temporary audio is removed after processing. This prototype uses synchronous requests, one inference at a time; hosting request timeouts and memory limits must be verified before long recordings. No public unauthenticated transcription endpoint. No server has been deployed by this commit.
+
+## Optional OpenAI transcription
+Set OPENAI_API_KEY as a secret environment variable on the deployed server, never in Git or the APK. In the Android transcript dialog choose OpenAI (text only) and consent to the external upload. The same HTTPS URL and WECUT_TOKEN authenticate the app. The OpenAI path accepts supported audio files up to 25 MB and returns plain Arabic text without timestamps. Leave the option off for local Faster Whisper with SRT/VTT timings. OpenAI usage may incur charges. CI uses mocked responses and does not verify a live key or model availability.

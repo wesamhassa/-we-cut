@@ -116,7 +116,9 @@ class Usb:
             print(f"{name}: USB and app-private SHA-256 verified.",flush=True)
 
     def wait(self,package,limit):
-        end=time.monotonic()+limit
+        begin=time.monotonic()
+        end=begin+limit
+        next_heartbeat=begin+30
         previous=None
         while time.monotonic()<end:
             pid=self.run("shell","pidof","-s",package,allow_failure=True)
@@ -130,8 +132,21 @@ class Usb:
             if stage and stage[-1]!=previous:
                 previous=stage[-1]
                 print("Phone:",previous[:100],flush=True)
-            if "WE_CUT_QA_PASS" in log:
-                return json.loads(self.run("exec-out","run-as",package,"cat",REPORT,timeout=60))
+            now=time.monotonic()
+            if "WE_CUT_QA_PASS" in log or now>=next_heartbeat:
+                # A unique test package cannot have a previous run's report.
+                # Recover the terminal result even if logcat rotated away PASS.
+                raw=self.run("exec-out","run-as",package,"cat",REPORT,timeout=60,allow_failure=True)
+                if raw:
+                    try:
+                        report=json.loads(raw)
+                    except json.JSONDecodeError:
+                        report=None
+                    if isinstance(report,dict) and report.get("status")=="passed":
+                        return report
+                if now>=next_heartbeat:
+                    print(f"Phone: waiting ({int(now-begin)}s elapsed); last stage: {previous or 'launch'}",flush=True)
+                    next_heartbeat=now+30
             time.sleep(5)
         raise ValueError("Phone QA timeout")
 
@@ -190,7 +205,7 @@ def build(root, package, seconds, candidate):
     marker="super.configureFlutterEngine(flutterEngine)"
     require(source.count(marker)==1,"Activity setup missing")
     activity.write_text(source.replace(marker,marker+"\n        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)"),encoding="utf-8")
-    script("harden_android_manifest")
+    script("harden_android_manifest","--isolated-qa")
     script("prepare_person_model")
     script("configure_compact_packaging",str(gradle))
     if candidate:

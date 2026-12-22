@@ -116,6 +116,8 @@ class FFmpegService {
         return '-c:a flac';
       case 'ogg':
         return '-c:a libvorbis -q:a 4';
+      case 'opus':
+        return '-c:a libopus -b:a 128k';
       case 'm4a':
       case 'aac':
       default:
@@ -199,7 +201,7 @@ class FFmpegService {
     if (!await _hasAudioStream(input)) {
       throw Exception('الملف لا يحتوي على مسار صوتي.');
     }
-    final gains = [low, lowMid, mid, highMid, high, reverbMix, reverbRoom, outputVolume];
+    final gains = [low, lowMid, mid, highMid, high, reverbMix, reverbRoom, outputVolume, echoMix, bass, noiseReduction, speed, pitch];
     if (gains.any((value) => !value.isFinite)) {
       throw Exception('إعدادات المؤثرات تحتوي على قيمة غير صالحة.');
     }
@@ -227,6 +229,10 @@ class FFmpegService {
       bands.addAll(['aresample=48000', 'asetrate=${(48000 * safePitch).round()}', 'aresample=48000', 'atempo=${1 / safePitch}']);
     }
     if (speed != 1) bands.add('atempo=${speed.clamp(0.5, 2.0)}');
+    // Prevent boosted EQ and bass from clipping the PCM output.
+    if ([low, lowMid, mid, highMid, high, bass].any((gain) => gain > 0)) {
+      bands.add('alimiter=limit=0.95:level=false:latency=true');
+    }
     bands.add('volume=${outputVolume.clamp(0.0, 1.0).toStringAsFixed(3)}');
     final out = await _buildOutputPath('audio_studio', 'wav', folder: 'audio');
     final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" -vn -af "${bands.join(',')}" '
@@ -410,6 +416,7 @@ class FFmpegService {
     required bool cropToFill,
     String background = 'black',
     int crf = 23,
+    bool improveSpeech = false,
   }) async {
     await _validateInputFile(input);
 
@@ -426,13 +433,16 @@ class FFmpegService {
     final safeColor = ['black', 'white', 'blue'].contains(background) ? background : 'black';
     final scaleFilter = cropToFill
         ? 'scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height'
-        : 'scale=$width:$height:force_original_aspect_ratio=decrease,'
+        : 'scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2,'
           'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=$safeColor';
     final safeCrf = crf.clamp(18, 35);
+    final audioFilter = improveSpeech && await _hasAudioStream(input)
+        ? '-af "highpass=f=65,afftdn=nr=8,loudnorm=I=-16:TP=-2:LRA=11" -ar 48000 '
+        : '';
     final cmd =
         '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${!cropToFill && background == 'blur' ? '-filter_complex "[0:v]split=2[bg][fg];[bg]scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height,${NativeFilterPolicy.backgroundBlur}[b];[fg]scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2[f];[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"' : '-vf "$scaleFilter,setsar=1,fps=30,format=yuv420p"'} '
         '-map ${!cropToFill && background == 'blur' ? '"[v]"' : '0:v:0'} -map 0:a? ${H264EncoderPolicy.text(crf:safeCrf.toInt(),maxEdge:width>height?width:height,fps:30)} '
-        '-c:a aac -b:a 192k -movflags +faststart "$out"';
+        '$audioFilter-c:a aac -b:a 192k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
   }

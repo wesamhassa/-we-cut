@@ -66,7 +66,16 @@ class ProExportPlan {
       properties?['color_space']=='bt709'&&properties?['color_transfer']=='bt709'&&
       properties?['color_primaries']=='bt709';
 
-  List<String> arguments(String input, String output,{int? encoderThreads, String? watermarkPath, int sourceEdge=0, int sourceFps=0, bool directYuv420Watermark=false}) {
+  /// Only the measured UHD landscape SDR path may skip an identity resize.
+  /// Keep the existing graph when dimensions, cadence or colors differ.
+  bool canBypassIdentityScale({required int sourceWidth, required int sourceHeight,
+      required bool directYuv420Watermark}) =>
+      video && watermark && directYuv420Watermark && fps == 0 &&
+      sourceWidth == 3840 && sourceHeight == 2160 &&
+      (maxEdge == 0 || maxEdge == 3840) &&
+      ['mp4', 'mov', 'mkv'].contains(format);
+
+  List<String> arguments(String input, String output,{int? encoderThreads, String? watermarkPath, int sourceEdge=0, int sourceFps=0, int sourceWidth=0, int sourceHeight=0, bool directYuv420Watermark=false}) {
     validate();
     if (encoderThreads!=null&&(encoderThreads<1||encoderThreads>2))throw const FormatException('Invalid thread budget');
     if (input.isEmpty || output.isEmpty || input == output) {
@@ -81,7 +90,8 @@ class ProExportPlan {
       if (selection) ...['-t', sec(durationMs)]];
     if (video) {
       // Bound the long edge without upscaling; ensure H.264-even dimensions.
-      final scale = maxEdge == 0
+      final scale = canBypassIdentityScale(sourceWidth:sourceWidth,sourceHeight:sourceHeight,
+          directYuv420Watermark:directYuv420Watermark) ? 'null' : maxEdge == 0
           ? 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
           : "scale=w='min(iw,$maxEdge)':h='min(ih,$maxEdge)':force_original_aspect_ratio=decrease:force_divisible_by=2";
       final filter = '$scale${fps == 0 ? '' : ',fps=$fps'}';

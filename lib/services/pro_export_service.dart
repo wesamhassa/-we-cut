@@ -72,6 +72,7 @@ class ProExportJob {
   final bool allowHardware;
   bool hardwareAttempted = false;
   bool optimizedWatermark = false;
+  bool bypassedIdentityScale = false;
   int encoderThreadsUsed = 0;
   final Stopwatch _clock = Stopwatch();
   Duration get elapsed => _clock.elapsed;
@@ -208,12 +209,16 @@ class ProExportJob {
       }
       optimizedWatermark=checkWatermark&&(calibration?.sourceEdge??0)>=1920&&
           (calibration?.directYuv420Watermark??false);
+      bypassedIdentityScale=plan.canBypassIdentityScale(
+          sourceWidth:calibration?.sourceWidth??0,sourceHeight:calibration?.sourceHeight??0,
+          directYuv420Watermark:optimizedWatermark);
       encoderThreadsUsed=plan.video?policy.encoderThreadsFor(sourceEdge:calibration?.sourceEdge??0):policy.encoderThreads;
       final base=last;
       final completed = Completer<FFmpegSession>();
       final session = await FFmpegKit.executeWithArgumentsAsync(
         plan.arguments(input.path, output.path,encoderThreads:encoderThreadsUsed,watermarkPath:watermarkFile?.path,
             sourceEdge:calibration?.sourceEdge??0,sourceFps:calibration?.sourceFps??0,
+            sourceWidth:calibration?.sourceWidth??0,sourceHeight:calibration?.sourceHeight??0,
             directYuv420Watermark:optimizedWatermark),
         (session) { if (!completed.isCompleted) completed.complete(session); },
         null,
