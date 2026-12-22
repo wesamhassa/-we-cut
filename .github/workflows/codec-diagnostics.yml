@@ -1,0 +1,26 @@
+name: Independent 4K codec diagnostic build
+on:
+  push:
+    branches: [design/4k-codec-diagnostics]
+permissions:
+  contents: read
+jobs:
+  diagnostic-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Android SDK
+        run: |
+          test -d "$ANDROID_HOME/platforms/android-35" || sdkmanager "platforms;android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0" || sdkmanager "build-tools;35.0.0"
+      - name: Verify diagnostic report and isolated cleanup contracts
+        run: python3 tests/phone_codec_probe_check.py
+      - name: Compile and verify standalone probe APK without upload
+        run: python3 scripts/phone_codec_probe.py --build-only
