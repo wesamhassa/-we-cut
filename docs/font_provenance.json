@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "path": "assets/fonts/Cairo-Variable.ttf",
+      "source": "https://github.com/google/fonts/blob/main/ofl/cairo/Cairo%5Bslnt,wght%5D.ttf",
+      "git_blob_sha1": "25641b1c828857698457bcd9f5a102616b4e8033",
+      "license": "OFL-1.1",
+      "license_path": "assets/fonts/OFL-Cairo.txt"
+    },
+    {
+      "path": "assets/fonts/Amiri-Regular.ttf",
+      "source": "https://github.com/google/fonts/blob/main/ofl/amiri/Amiri-Regular.ttf",
+      "git_blob_sha1": "14dfa0d6c80db50460d23daa306a7ac92e74676f",
+      "license": "OFL-1.1",
+      "license_path": "assets/fonts/OFL-Amiri.txt"
+    },
+    {
+      "path": "assets/fonts/Amiri-Bold.ttf",
+      "source": "https://github.com/google/fonts/blob/main/ofl/amiri/Amiri-Bold.ttf",
+      "git_blob_sha1": "017afa9adb8ce417b08796d22d9204569ad211c7",
+      "license": "OFL-1.1",
+      "license_path": "assets/fonts/OFL-Amiri.txt"
+    },
+    {
+      "path": "assets/fonts/OFL-Cairo.txt",
+      "source": "https://github.com/google/fonts/blob/main/ofl/cairo/OFL.txt",
+      "git_blob_sha1": "f6e87d489b3f459dde4e0f457fdd63e1f39bfe67",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/OFL-Amiri.txt",
+      "source": "https://github.com/google/fonts/blob/main/ofl/amiri/OFL.txt",
+      "git_blob_sha1": "a6051797e5f1910347b586dc06d4c1130f00da28",
+      "license": "OFL-1.1"
+    }
+  ]
+}

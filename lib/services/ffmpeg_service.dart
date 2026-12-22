@@ -1,3 +1,6 @@
+import 'text_overlay_geometry.dart';
+import 'h264_encoder_policy.dart';
+import 'native_filter_policy.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -5,9 +8,9 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'media_intake_policy.dart';
 
 class FFmpegService {
   static const List<String> _audioExtensions = [
@@ -37,7 +40,8 @@ class FFmpegService {
     return p.join(workDir.path, '${prefix}_${timestamp}.$cleanExt');
   }
 
-  static Future<void> _validateInputFile(String filePath) async {
+  static Future<void> _validateInputFile(String filePath,{bool media=true}) async {
+    MediaIntakePolicy.validateLegacyPath(filePath);
     if (filePath.trim().isEmpty) {
       throw Exception('مسار الملف المدخل فارغ.');
     }
@@ -48,6 +52,7 @@ class FFmpegService {
     if (await file.length() == 0) {
       throw Exception('الملف المدخل فارغ أو تالف (0 بايت).');
     }
+    if(media)await MediaIntakePolicy.inspect(file);
   }
 
   static void _validateTimeRange(Duration start, Duration end) {
@@ -141,7 +146,7 @@ class FFmpegService {
     final cmd =
         '-y '
         '-ss ${_formatTimestamp(start)} '
-        '-i "$input" '
+        '${MediaIntakePolicy.inputOptionText} -i "$input" '
         '-t ${_formatTimestamp(duration)} '
         '-vn $codec '
         '-map 0:a:0 '
@@ -168,7 +173,7 @@ class FFmpegService {
     final out = await _buildOutputPath('extracted_audio', cleanExt, folder: 'audio');
     final codec = _audioCodecArgs(cleanExt);
 
-    final cmd = '-y -i "$videoPath" -vn $codec "$out"';
+    final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$videoPath" -vn $codec "$out"';
     return _execute(cmd, out);
   }
 
@@ -226,13 +231,115 @@ class FFmpegService {
     if (speed != 1) bands.add('atempo=${speed.clamp(0.5, 2.0)}');
     // Prevent boosted EQ and bass from clipping the PCM output.
     if ([low, lowMid, mid, highMid, high, bass].any((gain) => gain > 0)) {
-      bands.add('alimiter=limit=0.95:level=false');
+      bands.add('alimiter=limit=0.95:level=false:latency=true');
     }
     bands.add('volume=${outputVolume.clamp(0.0, 1.0).toStringAsFixed(3)}');
     final out = await _buildOutputPath('audio_studio', 'wav', folder: 'audio');
-    final cmd = '-y -i "$input" -vn -af "${bands.join(',')}" '
+    final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" -vn -af "${bands.join(',')}" '
         '-c:a pcm_s16le -ar 48000 "$out"';
     return _execute(cmd, out);
+  }
+
+  /// Non-destructive spoken-word cleanup. Silence removal is opt-in
+  /// because pauses may be meaningful in lectures and Quran recitation.
+  static Future<File> cleanSpeech({
+    required String input,
+    bool normalize = true,
+    int targetLufs = -16,
+    bool highPass = false,
+    int humHz = 0,
+    bool compress = false,
+    bool limiter = false,
+    bool removeSilence = false,
+    double noiseReduction = 0,
+    double fadeSeconds = 0,
+    Duration? rangeStart,
+    Duration? rangeEnd,
+    Duration? sourceDuration,
+  }) async {
+    await _validateInputFile(input);
+    if (!await _hasAudioStream(input)) {
+      throw Exception('الملف لا يحتوي على مسار صوتي.');
+    }
+    if (!noiseReduction.isFinite || !fadeSeconds.isFinite) {
+      throw ArgumentError('Invalid audio cleanup settings');
+    }
+    final filters = <String>[];
+    if (highPass) filters.add('highpass=f=80');
+    if (humHz == 50 || humHz == 60) filters.add('bandreject=f=$humHz:t=q:w=8');
+    if (noiseReduction > 0) {
+      filters.add('afftdn=nr=${noiseReduction.clamp(1.0, 30.0)}');
+    }
+    if (removeSilence) {
+      filters.add('silenceremove=stop_periods=-1:stop_duration=1.5:stop_threshold=-50dB:stop_silence=0.35');
+    }
+    if (compress) {
+      filters.add('acompressor=threshold=0.125:ratio=3:attack=15:release=180:makeup=1.5');
+    }
+    if (normalize) {
+      filters.add('loudnorm=I=${targetLufs.clamp(-23, -14)}:TP=-1.5:LRA=11');
+    }
+    if (fadeSeconds > 0) {
+      final fade = fadeSeconds.clamp(0.05, 2.0);
+      filters.addAll(['afade=t=in:d=$fade', 'areverse', 'afade=t=in:d=$fade', 'areverse']);
+    }
+    if (limiter) {
+      filters.add('alimiter=limit=0.841395:level=false:attack=5:release=80:latency=true');
+    }
+    if (filters.isEmpty) {
+      throw ArgumentError('اختر معالجة واحدة على الأقل.');
+    }
+    final out = await _buildOutputPath('speech_clean', 'wav', folder: 'audio');
+    if (rangeStart == null && rangeEnd == null) {
+      return _execute('-y ${MediaIntakePolicy.inputOptionText} -i "$input" -map 0:a:0 -vn -af "${filters.join(',')}" -ar 48000 -c:a pcm_s16le "$out"', out);
+    }
+    if (rangeStart == null || rangeEnd == null || sourceDuration == null ||
+        rangeStart < Duration.zero || rangeEnd > sourceDuration ||
+        rangeEnd - rangeStart < const Duration(milliseconds: 200) || removeSilence) {
+      throw ArgumentError('نطاق المعالجة غير صالح أو يتضمن تغيير المدة.');
+    }
+    String seconds(Duration d) => (d.inMicroseconds / 1000000).toStringAsFixed(6);
+    final start = seconds(rangeStart);
+    final end = seconds(rangeEnd);
+    final hasBefore = rangeStart > Duration.zero;
+    final hasAfter = rangeEnd < sourceDuration;
+    final count = 1 + (hasBefore ? 1 : 0) + (hasAfter ? 1 : 0);
+    if (count == 1) {
+      return _execute('-y ${MediaIntakePolicy.inputOptionText} -i "$input" -map 0:a:0 -vn -af "${filters.join(',')}" -ar 48000 -c:a pcm_s16le "$out"', out);
+    }
+    final labels = [if (hasBefore) '[pre]', '[selected]', if (hasAfter) '[post]'];
+    final graph = <String>['[0:a:0]asplit=$count${labels.join()}'];
+    const format = 'aresample=48000,aformat=sample_fmts=fltp';
+    final outputs = <String>[];
+    if (hasBefore) {
+      graph.add('[pre]atrim=end=$start,asetpts=PTS-STARTPTS,$format[p]');
+      outputs.add('[p]');
+    }
+    graph.add('[selected]atrim=start=$start:end=$end,asetpts=PTS-STARTPTS,${filters.join(',')},$format[m]');
+    outputs.add('[m]');
+    if (hasAfter) {
+      graph.add('[post]atrim=start=$end,asetpts=PTS-STARTPTS,$format[q]');
+      outputs.add('[q]');
+    }
+    graph.add('${outputs.join()}concat=n=$count:v=0:a=1[out]');
+    return _execute('-y ${MediaIntakePolicy.inputOptionText} -i "$input" -filter_complex "${graph.join(';')}" -map "[out]" -vn -ar 48000 -c:a pcm_s16le "$out"', out);
+  }
+
+  /// Static frequency/time view of up to 60 seconds to limit mobile RAM use.
+  static Future<File> audioSpectrogram({
+    required String input,
+    required Duration start,
+    required Duration duration,
+  }) async {
+    await _validateInputFile(input);
+    if (start < Duration.zero || duration <= Duration.zero ||
+        duration > const Duration(seconds: 60)) {
+      throw ArgumentError('مدة تحليل الطيف غير صالحة.');
+    }
+    final out = await _buildOutputPath('spectrum', 'png', folder: 'preview');
+    return _execute('-y -ss ${_formatTimestamp(start)} -t ${_formatTimestamp(duration)} ${MediaIntakePolicy.inputOptionText} -i "$input" '
+        '-filter_complex "[0:a:0]aresample=22050,showspectrumpic=s=960x360:legend=1:scale=log:color=intensity[v]" '
+        '-map "[v]" -frames:v 1 -an -c:v png -threads 1 "$out"', out);
   }
 
   static Future<File> convertFormat({
@@ -260,14 +367,18 @@ class FFmpegService {
 
       final out = await _buildOutputPath('audio_conv', cleanExt, folder: 'audio');
       final codec = _audioCodecArgs(cleanExt);
-      final cmd = '-y -i "$input" -vn $codec "$out"';
+      final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" -vn $codec "$out"';
       return _execute(cmd, out);
     }
 
     final out = await _buildOutputPath('video_conv', cleanExt, folder: 'video');
-    final cmd =
-        '-y -i "$input" -c:v libx264 -preset veryfast -crf 23 '
-        '-c:a aac -b:a 192k -movflags +faststart "$out"';
+    final codec = switch(cleanExt) {
+      'webm' => '-c:v libvpx-vp9 -b:v 0 -crf 30 -deadline good -cpu-used 4 -c:a libopus -b:a 128k',
+      'avi' => '-c:v mpeg4 -q:v 3 -c:a libmp3lame -b:a 192k',
+      _ => '${H264EncoderPolicy.text(crf:23)} -c:a aac -b:a 192k',
+    };
+    final fastStart = cleanExt == 'mp4' || cleanExt == 'mov' ? '-movflags +faststart' : '';
+    final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" $codec $fastStart "$out"';
     return _execute(cmd, out);
   }
 
@@ -292,8 +403,8 @@ class FFmpegService {
     );
     final scale = 'scale=$maxWidth:$maxHeight:'
         'force_original_aspect_ratio=decrease:force_divisible_by=2';
-    final cmd = '-y -i "$input" -vf "$scale,setsar=1,format=yuv420p" '
-        '-map 0:v:0 -map 0:a? -c:v libx264 -preset ultrafast -crf 30 '
+    final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" -vf "$scale,setsar=1,format=yuv420p" '
+        '-map 0:v:0 -map 0:a? ${H264EncoderPolicy.text(crf:30,preset:'ultrafast',maxEdge:maxWidth>maxHeight?maxWidth:maxHeight)} '
         '-c:a aac -b:a 96k -movflags +faststart "$out"';
     return _execute(cmd, out);
   }
@@ -329,8 +440,8 @@ class FFmpegService {
         ? '-af "highpass=f=65,afftdn=nr=8,loudnorm=I=-16:TP=-2:LRA=11" -ar 48000 '
         : '';
     final cmd =
-        '-y -i "$input" ${!cropToFill && background == 'blur' ? '-filter_complex "[0:v]split=2[bg][fg];[bg]scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height,boxblur=20:2[b];[fg]scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2[f];[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"' : '-vf "$scaleFilter,setsar=1,fps=30,format=yuv420p"'} '
-        '-map ${!cropToFill && background == 'blur' ? '"[v]"' : '0:v:0'} -map 0:a? -c:v libx264 -preset veryfast -crf $safeCrf '
+        '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${!cropToFill && background == 'blur' ? '-filter_complex "[0:v]split=2[bg][fg];[bg]scale=$width:$height:force_original_aspect_ratio=increase,crop=$width:$height,${NativeFilterPolicy.backgroundBlur}[b];[fg]scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2[f];[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"' : '-vf "$scaleFilter,setsar=1,fps=30,format=yuv420p"'} '
+        '-map ${!cropToFill && background == 'blur' ? '"[v]"' : '0:v:0'} -map 0:a? ${H264EncoderPolicy.text(crf:safeCrf.toInt(),maxEdge:width>height?width:height,fps:30)} '
         '$audioFilter-c:a aac -b:a 192k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
@@ -347,9 +458,9 @@ class FFmpegService {
     final duration = end - start;
     final out = await _buildOutputPath('video_trim', 'mp4', folder: 'video');
     final cmd =
-        '-y -ss ${_formatTimestamp(start)} -i "$input" '
+        '-y -ss ${_formatTimestamp(start)} ${MediaIntakePolicy.inputOptionText} -i "$input" '
         '-t ${_formatTimestamp(duration)} '
-        '-c:v libx264 -preset veryfast -crf 23 '
+        '${H264EncoderPolicy.text(crf:23)} '
         '-c:a aac -b:a 192k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
@@ -364,7 +475,7 @@ class FFmpegService {
     final safeCrf = crf.clamp(18, 40);
     final out = await _buildOutputPath('video_compressed', 'mp4', folder: 'video');
     final cmd =
-        '-y -i "$input" -c:v libx264 -crf $safeCrf -preset veryfast '
+        '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${H264EncoderPolicy.text(crf:safeCrf.toInt())} '
         '-c:a aac -b:a 128k -movflags +faststart "$out"';
 
     return _execute(cmd, out);
@@ -385,7 +496,7 @@ class FFmpegService {
     final concatInputs = StringBuffer();
 
     for (int i = 0; i < inputs.length; i++) {
-      inputArgs.write('-i "${inputs[i]}" ');
+      inputArgs.write('${MediaIntakePolicy.inputOptionText} -i "${inputs[i]}" ');
       final hasAudio = await _hasAudioStream(inputs[i]);
 
       filterParts.write(
@@ -411,7 +522,7 @@ class FFmpegService {
         '-y ${inputArgs.toString()} '
         '-filter_complex "${filterParts.toString()}" '
         '-map "[outv]" -map "[outa]" '
-        '-c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 192k '
+        '${H264EncoderPolicy.text(crf:23)} -c:a aac -b:a 192k '
         '-movflags +faststart -shortest "$out"';
 
     return _execute(cmd, out);
@@ -443,7 +554,7 @@ class FFmpegService {
     if (videoHasAudio) {
       final origVol = originalAudioVolume.clamp(0.0, 2.0).toStringAsFixed(2);
       final cmd =
-          '-y -i "$videoPath" -i "$audioPath" '
+          '-y ${MediaIntakePolicy.inputOptionText} -i "$videoPath" ${MediaIntakePolicy.inputOptionText} -i "$audioPath" '
           '-filter_complex "[0:a]volume=$origVol[va];[1:a]volume=$safeVol[aa];'
           '[va][aa]amix=inputs=2:duration=shortest:dropout_transition=2[aout]" '
           '-map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k '
@@ -452,7 +563,7 @@ class FFmpegService {
     }
 
     final cmd =
-        '-y -i "$videoPath" -i "$audioPath" '
+        '-y ${MediaIntakePolicy.inputOptionText} -i "$videoPath" ${MediaIntakePolicy.inputOptionText} -i "$audioPath" '
         '-filter_complex "[1:a]volume=$safeVol[aout]" '
         '-map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k '
         '-movflags +faststart -shortest "$out"';
@@ -467,7 +578,7 @@ class FFmpegService {
     required int alignment, bool preview = false,
   }) async {
     await _validateInputFile(input);
-    await _validateInputFile(subtitlePath);
+    await _validateInputFile(subtitlePath,media:false);
     if (!['Noto Naskh Arabic', 'Roboto'].contains(font) ||
         !['white', 'yellow', 'cyan'].contains(color) ||
         ![2, 5, 8].contains(alignment) || fontSize < 12 || fontSize > 48) {
@@ -490,8 +601,8 @@ class FFmpegService {
       final style = 'FontName=$font,FontSize=$fontSize,PrimaryColour=$primary,OutlineColour=&H00000000,Outline=2,Shadow=1,Alignment=$alignment,MarginV=20';
       final filter = "subtitles=filename='${safe.path}':fontsdir=/system/fonts:force_style='$style'";
       final out = await _buildOutputPath(preview ? 'subtitle_preview' : 'subtitled_video', 'mp4', folder: preview ? 'preview' : 'exports');
-      final cmd = '-y -i "$input" ${preview ? "-t 10 " : ""}-vf "$filter" '
-          '-map 0:v:0 -map 0:a? -c:v libx264 -preset veryfast -crf 23 '
+      final cmd = '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${preview ? "-t 10 " : ""}-vf "$filter" '
+          '-map 0:v:0 -map 0:a? ${H264EncoderPolicy.text(crf:23)} '
           '-c:a aac -b:a 192k -movflags +faststart "$out"';
       return await _execute(cmd, out);
     } finally {
@@ -509,28 +620,28 @@ class FFmpegService {
     await _validateInputFile(input);
 
     final cleanText = text.trim();
-    if (cleanText.isEmpty) {
+    if (cleanText.isEmpty||cleanText.length>2000||!fontSize.isFinite||fontSize<12||fontSize>120) {
       throw Exception('يرجى إدخال نص صالح لإضافته على الفيديو.');
     }
 
-    final overlayPng = await _renderArabicTextOverlayPng(
+    final overlay = await _renderArabicTextOverlayPng(
       text: cleanText,
       textColor: textColor,
       fontSize: fontSize,
     );
 
+    final overlayPng=overlay.file;
     try {
       final out = await _buildOutputPath('text_video', 'mp4', folder: 'exports');
-      final yPos = bottomPosition ? 'H-h-60' : '(H-h)/2';
+      final graph=TextOverlayGeometry.graph(width:overlay.width,height:overlay.height,bottom:bottomPosition);
 
       final cmd =
-          '-y -i "$input" -i "${overlayPng.path}" '
-          '-filter_complex "[1:v][0:v]scale2ref=w=iw*0.86:h=-1[ovr][base];'
-          '[base][ovr]overlay=(W-w)/2:$yPos" '
-          '-c:v libx264 -preset veryfast -crf 23 -c:a copy '
+          '-y ${MediaIntakePolicy.inputOptionText} -i "$input" ${MediaIntakePolicy.inputOptionText} -i "${overlayPng.path}" '
+          '-filter_complex_threads 1 -filter_complex "$graph" '
+          '${H264EncoderPolicy.text(crf:23)} -c:a copy '
           '-movflags +faststart "$out"';
 
-      return _execute(cmd, out);
+      return await _execute(cmd, out);
     } finally {
       if (await overlayPng.exists()) {
         await overlayPng.delete();
@@ -538,7 +649,7 @@ class FFmpegService {
     }
   }
 
-  static Future<File> _renderArabicTextOverlayPng({
+  static Future<({File file,int width,int height})> _renderArabicTextOverlayPng({
     required String text,
     required Color textColor,
     required double fontSize,
@@ -549,7 +660,8 @@ class FFmpegService {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
 
-    final style = GoogleFonts.amiri(
+    final style = TextStyle(
+      fontFamily: 'Amiri',
       color: textColor,
       fontSize: fontSize,
       fontWeight: FontWeight.bold,
@@ -567,6 +679,7 @@ class FFmpegService {
 
     painter.layout(maxWidth: canvasWidth - (padding * 2));
     final double canvasHeight = painter.height + (padding * 2);
+    if(canvasHeight>4096){recorder.endRecording().dispose();throw const FormatException('النص طويل جدًا لإنشاء صورة واحدة.');}
 
     final bgPaint = Paint()..color = const Color.fromRGBO(0, 0, 0, 0.45);
     final roundedRect = RRect.fromRectAndRadius(
@@ -614,7 +727,7 @@ class FFmpegService {
     if (!await pngFile.exists() || await pngFile.length() == 0) {
       throw Exception('تعذر حفظ صورة النص العربي في مساحة عمل التطبيق.');
     }
-    return pngFile;
+    return (file:pngFile,width:canvasWidth.toInt(),height:canvasHeight.toInt());
   }
 
   static String _formatTimestamp(Duration duration) {

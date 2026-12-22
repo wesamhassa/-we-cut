@@ -1,0 +1,229 @@
+name: WE CUT release candidate evidence (no distribution)
+on:
+  push:
+    branches: [main, release/we-cut-3.0.0-rc]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-evidence:
+    if: github.ref == 'refs/heads/release/we-cut-3.0.0-rc' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Exercise QA watchdog failure and cleanup paths
+        run: python3 tests/candidate_watchdog_check.py
+      - name: Check high-resolution evidence gate
+        run: |
+          python3 tests/high_resolution_report_check.py
+          python3 tests/android_fixture_transport_check.py
+          python3 tests/compare_verified_export_candidates_check.py
+      - name: Verify whether the existing owner-controlled signing key matches build 202
+        env:
+          WECUT_KEYSTORE_BASE64: ${{ secrets.WECUT_KEYSTORE_BASE64 }}
+          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
+          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
+          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WECUT_KEYSTORE_BASE64" ] || [ -z "$WECUT_KEYSTORE_PASSWORD" ] || [ -z "$WECUT_KEY_ALIAS" ] || [ -z "$WECUT_KEY_PASSWORD" ]; then
+            echo 'RELEASE SIGNING PENDING: persistent secrets not configured'
+            exit 0
+          fi
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/wecut-signing-check.XXXXXX")"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$WECUT_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$dir/owner.jks"
+          keytool -exportcert -storetype PKCS12 -keystore "$dir/owner.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" > "$dir/owner-cert.der"
+          owner_sha="$(sha256sum "$dir/owner-cert.der" | cut -d ' ' -f 1)"
+          gh release download android-build-202-1 --repo "$GITHUB_REPOSITORY" --pattern WE-CUT-ARM64.apk --dir "$dir"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          prior_package="$("$aapt" dump badging "$dir/WE-CUT-ARM64.apk" | grep '^package:')"
+          printf '%s\n' "$prior_package"
+          printf '%s\n' "$prior_package" | grep -F "name='com.wecut.we_cut'"
+          prior_code="$(printf '%s\n' "$prior_package" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          if [[ ! "$prior_code" =~ ^[0-9]+$ ]] || (( prior_code >= 2203 )); then
+            echo 'RELEASE VERSION PENDING: ARM64 candidate must have a higher versionCode than the published APK'
+            exit 1
+          fi
+          "$signer" verify --print-certs "$dir/WE-CUT-ARM64.apk" > "$dir/old-cert.txt"
+          old_sha="$(python3 scripts/release_signer_fingerprint.py < "$dir/old-cert.txt")"
+          if [ "$owner_sha" != "$old_sha" ]; then
+            echo 'RELEASE SIGNING PENDING: existing certificate differs from published build 202'
+          else
+            echo 'RELEASE SIGNING MATCH: owner certificate matches published build 202 (private signing password still needs final-build validation)'
+          fi
+      - name: Generate Android platform files
+        run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
+
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
+
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
+      - name: Resolve isolated candidate dependency
+        run: |
+          git show HEAD:pubspec.lock > pubspec.lock
+          python3 scripts/lgpl_candidate.py --prepare .
+          git show HEAD:release/candidate-pubspec.lock > pubspec.lock
+          echo '83614a06af970f17e10567cf191623bce8b55d7ebe5557ce835676e2045f6db7  pubspec.lock' | sha256sum -c -
+          flutter pub get --enforce-lockfile
+          cmp pubspec.lock release/candidate-pubspec.lock
+          flutter pub deps --json > "$RUNNER_TEMP/candidate-deps.json"
+          python3 - "$RUNNER_TEMP/candidate-deps.json" <<'PY'
+          import json, sys
+          data = {p['name']:p['version'] for p in json.load(open(sys.argv[1]))['packages']}
+          assert data['ffmpeg_kit_flutter_new_full'] == '3.0.0'
+          assert 'ffmpeg_kit_flutter_new' not in data
+          PY
+          sha256sum pubspec.lock
+          echo '=== WE CUT CANDIDATE LOCK BEGIN ==='
+          cat pubspec.lock
+          echo '=== WE CUT CANDIDATE LOCK END ==='
+      - name: Check Dart API compatibility (not codec parity)
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Verify stable and candidate encoder policies
+        run: dart run tests/h264_encoder_policy_check.dart
+      - name: Verify native filter policy in both configurations
+        run: |
+          dart run tests/native_filter_policy_check.dart
+          dart run --define=WE_CUT_LGPL_CANDIDATE=true tests/native_filter_policy_check.dart
+      - name: Verify and prepare exact Android NDK (bounded retry)
+        run: |
+          python3 tests/flutter_apk_build_retry_check.py
+          python3 tests/android_ndk_preflight_check.py
+          bash scripts/prepare_android_ndk.sh
+      - name: Resolve exact AAR for notices (ARM64, internal only)
+        run: |
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub --build-number=203 --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 tests/ffmpeg_native_payload_check.py
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --prepare android/app/src/main/assets/wecut_ffmpeg_notices
+      - name: Build compact candidate for every supported ABI (not a final APK)
+        run: |
+          python3 scripts/configure_compact_packaging.py android/app/build.gradle.kts
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --no-pub --build-number=203 --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 scripts/audit_split_packages.py build/app/outputs/flutter-apk
+      - name: Verify exact compact payload, identity, manifest and alignment
+        run: |
+          set -euo pipefail
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
+            test -s "$apk"
+            python3 scripts/audit_android_apk.py "$apk" --strict --expected-abi "$abi"
+            python3 scripts/package_size_experiment.py "$apk" --abi "$abi" --verify-mode compact
+            badging="$("$aapt" dump badging "$apk")"
+            printf '%s\n' "$badging" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
+            # Flutter 3.50.3 applies ABI_VERSION * 1000 + the base build number.
+            case "$abi" in
+              armeabi-v7a) code=1203 ;;
+              arm64-v8a) code=2203 ;;
+              x86_64) code=4203 ;;
+              *) exit 1 ;;
+            esac
+            printf '%s\n' "$badging" | grep '^package:' | grep -F "name='com.wecut.we_cut' versionCode='$code' versionName='3.0.0'"
+            xml="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
+            printf '%s\n' "$xml" | grep -E 'android:allowBackup.*0x0$'
+            printf '%s\n' "$xml" | grep -E 'android:usesCleartextTraffic.*0x0$'
+            "$signer" verify --print-certs "$apk"
+            sha256sum "$apk"
+          done
+          python3 scripts/lgpl_candidate.py --audit build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --require-notices \
+            --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-x86_64-release.apk
+      - name: Review all resolved candidate dependencies and packaged notices
+        run: |
+          python3 tests/dependency_inventory_check.py
+          python3 tests/android_license_evidence_check.py
+          python3 tests/flutter_engine_license_check.py
+          python3 tests/font_audit_check.py
+          python3 scripts/audit_fonts.py --manifest docs/font_provenance.json
+          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain) > "$RUNNER_TEMP/rc-gradle-deps.txt"
+          python3 scripts/audit_dependency_inventory.py \
+            --review docs/release_compliance.json \
+            --font-manifest docs/font_provenance.json \
+            --deps "$RUNNER_TEMP/candidate-deps.json" \
+            --config .dart_tool/package_config.json \
+            --lock pubspec.lock \
+            --gradle "$RUNNER_TEMP/rc-gradle-deps.txt" \
+            --gradle-cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" \
+            --ffmpeg-coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 \
+            --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-x86_64-release.apk \
+            --model android/app/src/main/assets/wecut_selfie_segmenter.tflite \
+            --output "$RUNNER_TEMP/rc-dependency-inventory.json"
+          python3 scripts/audit_flutter_engine_licenses.py --graph "$RUNNER_TEMP/rc-gradle-deps.txt" \
+            --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            --apk build/app/outputs/flutter-apk/app-x86_64-release.apk
+      - name: Remove all local APKs regardless of outcome
+        if: always()
+        run: rm -rf build/app/outputs/flutter-apk

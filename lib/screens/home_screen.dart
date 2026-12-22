@@ -4,32 +4,72 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'video_panel_screen.dart';
-import 'design_audio_screen.dart';
 import 'link_download_screen.dart';
 import 'publish_screen.dart';
 import 'ai_assistant_screen.dart';
 import 'audio_panel_screen.dart';
 import 'shared_panel_screen.dart';
 import 'transcript_panel_screen.dart';
+import 'recovery_library_screen.dart';
 import 'account_screen.dart';
+import 'design_audio_screen.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
-  static const Color _emerald = Color(0xFF4A91C2);
-  static const Color _deepEmerald = Color(0xFF285E83);
-  static const Color _gold = Color(0xFFC6A15B);
-  static const Color _ivory = Color(0xFFF5F9FC);
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
 
-  Future<void> _checkUpdates(BuildContext context) async {
+class _HomeScreenState extends State<HomeScreen> {
+  static const _blue = Color(0xFF347CA8);
+  static const _deep = Color(0xFF24465D);
+  bool _checking = false;
+  static const _googlePlay = bool.fromEnvironment('WE_CUT_GOOGLE_PLAY');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkUpdates(context, silent: true);
+    });
+  }
+
+  void _open(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
+  Future<void> _checkUpdates(BuildContext context, {bool silent = false}) async {
+    if (_checking) return;
+    // Play builds must hand off updates to the store; never suggest another APK.
+    if (_googlePlay) {
+      if (silent) return;
+      _checking = true;
+      try {
+        final opened = await launchUrl(
+          Uri.https('play.google.com', '/store/apps/details', {'id': 'com.wecut.we_cut'}),
+          mode: LaunchMode.externalApplication,
+        );
+        if (!opened && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح Google Play. حاول مرة أخرى.')));
+        }
+      } catch (_) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح Google Play. حاول مرة أخرى.')));
+      } finally {
+        _checking = false;
+      }
+      return;
+    }
+    _checking = true;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final info = await PackageInfo.fromPlatform();
       final request = await client.getUrl(Uri.parse('https://api.github.com/repos/wesamhassa/-we-cut/releases/latest'));
+      request.followRedirects=false;
       request.headers.set('Accept', 'application/vnd.github+json');
       final response = await request.close().timeout(const Duration(seconds: 20));
       if (response.statusCode == 404) {
-        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يوجد إصدار منشور متاح للتحديث حالياً')));
+        if (!silent && context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يوجد إصدار منشور متاح للتحديث حالياً')));
         return;
       }
       if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
@@ -44,7 +84,7 @@ class HomeScreen extends StatelessWidget {
       }
       if (!context.mounted) return;
       if (compare <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('أنت تستخدم أحدث إصدار: ${info.version}')));
+        if (!silent) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('أنت تستخدم أحدث إصدار: ${info.version}')));
         return;
       }
       final uri = Uri.parse(data['html_url'] as String);
@@ -58,293 +98,111 @@ class HomeScreen extends StatelessWidget {
         ],
       ));
     } catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر التحقق من التحديث: $e')));
-    } finally { client.close(force: true); }
+      if (!silent&&context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر التحقق من التحديث. تحقق من الاتصال وحاول مجددًا.')));
+    } finally { client.close(force: true); _checking = false; }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _ivory,
+      appBar: AppBar(
+        title: const Text('WE CUT', style: TextStyle(fontWeight: FontWeight.w800)),
+        actions: [
+          IconButton(
+            tooltip: 'المزيد والإعدادات',
+            icon: const Icon(Icons.more_vert),
+            onPressed: () => _open(_MoreScreen(onCheckUpdates: (ctx) => _checkUpdates(ctx))),
+          ),
+        ],
+      ),
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(child: _buildHero(context)),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'مساحة العمل',
-                      style: TextStyle(
-                        color: _deepEmerald,
-                        fontSize: 21,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'اختر اللوحة التي تريد العمل عليها',
-                      style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
-                    ),
-                    const SizedBox(height: 16),
-                    _PanelCard(icon: Icons.design_services, title: 'استوديو التصميم والصوت', subtitle: 'صور متعددة وطبقات ونصوص ودمج الصوتيات', tags: const ['PNG', 'MP4', 'صوتيات متعددة'], destination: const DesignAudioScreen()),
-                    const SizedBox(height: 12),
-                    _PanelCard(
-                      icon: Icons.movie_filter_rounded,
-                      title: 'استوديو الفيديو',
-                      subtitle: 'قص الفيديو وتحويله وضبط أبعاده لمنصات النشر',
-                      tags: const ['قص وتقطيع', 'المقاسات', 'ضغط وتصدير'],
-                      destination: const VideoPanelScreen(),
-                    ),
-                    const SizedBox(height: 12),
-                    _PanelCard(
-                      icon: Icons.graphic_eq_rounded,
-                      title: 'استوديو الصوت',
-                      subtitle: 'استيراد التلاوات والأصوات الطبيعية وقصها وتجهيزها',
-                      tags: const ['MP3', 'تحرير الصوت', 'تحويل الصيغ'],
-                      destination: const AudioPanelScreen(),
-                    ),
-                    const SizedBox(height: 12),
-                    _PanelCard(
-                      icon: Icons.layers_rounded,
-                      title: 'الدمج والتصميم',
-                      subtitle: 'تركيب النصوص والآيات ودمج مسارات الفيديو والصوت',
-                      tags: const ['نصوص عربية', 'آيات قرآنية', 'دمج المسارات'],
-                      destination: const SharedPanelScreen(),
-                    ),
-                    const SizedBox(height: 12),
-                    _PanelCard(icon: Icons.download_rounded, title: 'تحميل فيديو من رابط', subtitle: 'تحميل ملف فيديو مباشر ومعاينته وتحريره', tags: const ['HTTPS', 'MP3', 'مشاركة'], destination: const LinkDownloadScreen()),
-                    const SizedBox(height: 12),
-                    _PanelCard(icon: Icons.subtitles_rounded, title: 'محرر التفريغ العربي', subtitle: 'استيراد النصوص والتوقيتات ومراجعتها ومشاركتها محلياً', tags: const ['TXT', 'SRT', 'VTT'], destination: const TranscriptPanelScreen()),
-                    const SizedBox(height: 12),
-                    _PanelCard(icon: Icons.publish, title: 'استوديو النشر', subtitle: 'تجهيز الفيديو والعنوان والوصف ومشاركته إلى منصات النشر', tags: const ['YouTube', 'الوصف', 'المشاركة'], destination: const PublishScreen()),
-                    const SizedBox(height: 12),
-                    _PanelCard(icon: Icons.auto_awesome, title: 'WE CUT AI', subtitle: 'مساعد ذكي بمفتاح API خاص بك', tags: const ['AI', 'API', 'الوصف'], destination: const AiAssistantScreen()),
-                    const SizedBox(height: 12),
-                    _PanelCard(icon: Icons.account_circle_outlined, title: 'حساب WE CUT', subtitle: 'التسجيل بالبريد الإلكتروني اختيارياً', tags: const ['Supabase', 'الحساب'], destination: const AccountScreen()),
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(onPressed: () => _checkUpdates(context), icon: const Icon(Icons.system_update), label: const Text('التحقق من تحديث التطبيق')),
-                    const SizedBox(height: 22),
-                    _buildPrinciplesCard(),
-                  ],
-                ),
-              ),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text('ابدأ التحرير', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: _deep)),
+            const SizedBox(height: 4),
+            const Text('حرّر الفيديو والصوت وأنشئ محتوى هادفًا.', style: TextStyle(color: _deep)),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () => _open(const VideoPanelScreen()),
+              icon: const Icon(Icons.add_circle_outline, size: 30),
+              label: const Text('مشروع فيديو جديد', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              style: FilledButton.styleFrom(backgroundColor: _blue, minimumSize: const Size.fromHeight(76)),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(onPressed: () => _open(const RecoveryLibraryScreen(standalone:true)),icon:const Icon(Icons.folder_open),label:const Text('مشروعاتي والاستعادة')),
+            const SizedBox(height: 22),
+            const Text('أدوات التحرير', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _deep)),
+            const SizedBox(height: 8),
+            _ToolTile(icon: Icons.design_services, title: 'استوديو التصميم والصوت', subtitle: 'تصميم الصور والنصوص ودمج الصوتيات', onTap: () => _open(const DesignAudioScreen())),
+            _ToolTile(icon: Icons.movie_filter_rounded, title: 'قص الفيديو وتصديره', subtitle: 'القص والمقاسات والضغط واستخراج الصوت', onTap: () => _open(const VideoPanelScreen())),
+            _ToolTile(icon: Icons.graphic_eq_rounded, title: 'تحرير الصوت', subtitle: 'التسجيل والقص والمؤثرات وتحويل الصيغ', onTap: () => _open(const AudioPanelScreen())),
+            _ToolTile(icon: Icons.layers_rounded, title: 'دمج الفيديو والصوت', subtitle: 'تركيب المسارات والنصوص والآيات', onTap: () => _open(const SharedPanelScreen())),
+            _ToolTile(icon: Icons.subtitles_rounded, title: 'محرر التفريغ العربي', subtitle: 'مراجعة النصوص والتوقيتات والترجمة', onTap: () => _open(const TranscriptPanelScreen())),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () => _open(_MoreScreen(onCheckUpdates: (ctx) => _checkUpdates(ctx))),
+              icon: const Icon(Icons.apps_rounded),
+              label: const Text('المزيد من الأدوات'),
             ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildHero(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [_emerald, _deepEmerald],
-        ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(30)),
-      ),
-      child: Stack(
+class _MoreScreen extends StatelessWidget {
+  const _MoreScreen({required this.onCheckUpdates});
+  final Future<void> Function(BuildContext) onCheckUpdates;
+
+  @override
+  Widget build(BuildContext context) {
+    void open(Widget page) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('المزيد والإعدادات')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
         children: [
-          Positioned(
-            left: -34,
-            top: -42,
-            child: Icon(Icons.auto_awesome, size: 190, color: Colors.white.withValues(alpha: 0.035)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 28, 24, 30),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-                      ),
-                      child: const Icon(Icons.cut_rounded, color: _gold, size: 24),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('WE CUT', style: TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.w900, letterSpacing: 2.2)),
-                          SizedBox(height: 2),
-                          Text('ISLAMIC VIDEO STUDIO', style: TextStyle(color: Color(0xFFD5E8F4), fontSize: 9, letterSpacing: 1.7, fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(30),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.check_circle, size: 13, color: _gold),
-                          SizedBox(width: 6),
-                          Text('جاهز للعمل', style: TextStyle(color: Colors.white, fontSize: 11)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 28),
-                const Text(
-                  'اصنع محتوى هادفًا\nبأدوات احترافية',
-                  style: TextStyle(color: Colors.white, fontSize: 27, height: 1.35, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 9),
-                const Text(
-                  'مساحة موحدة لتحرير الفيديو والصوت وتصميم النصوص والآيات.',
-                  style: TextStyle(color: Color(0xFFD5E8F4), fontSize: 13, height: 1.7),
-                ),
-                const SizedBox(height: 22),
-                Row(
-                  children: [
-                    _heroMetric(Icons.movie_outlined, 'فيديو'),
-                    const SizedBox(width: 18),
-                    _heroMetric(Icons.graphic_eq_rounded, 'صوت'),
-                    const SizedBox(width: 18),
-                    _heroMetric(Icons.layers_outlined, 'تصميم'),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _heroMetric(IconData icon, String label) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: _gold),
-        const SizedBox(width: 6),
-        Text(label, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
-      ],
-    );
-  }
-
-  Widget _buildPrinciplesCard() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FA),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFDCEAF3)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(color: _gold.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(12)),
-            child: const Icon(Icons.spa_outlined, color: _deepEmerald),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('هوية هادئة ومحتوى هادف', style: TextStyle(color: _deepEmerald, fontWeight: FontWeight.w800)),
-                SizedBox(height: 3),
-                Text('أدوات بلا موسيقى، مع التركيز على التلاوات والأصوات الطبيعية والخلفيات غير الحية.', style: TextStyle(color: Color(0xFF718796), fontSize: 11, height: 1.6)),
-              ],
-            ),
-          ),
+          _ToolTile(icon: Icons.account_circle_outlined, title: 'حساب WE CUT', subtitle: 'تسجيل الدخول والمزامنة الاختيارية', onTap: () => open(const AccountScreen())),
+          _ToolTile(icon: Icons.download_rounded, title: 'تحميل فيديو من رابط', subtitle: 'الروابط المسموح بتنزيلها والمشاركة', onTap: () => open(const LinkDownloadScreen())),
+          _ToolTile(icon: Icons.share_rounded, title: 'استوديو النشر', subtitle: 'تجهيز بيانات النشر والمشاركة', onTap: () => open(const PublishScreen())),
+          _ToolTile(icon: Icons.auto_awesome, title: 'WE CUT AI', subtitle: 'مساعد اختياري بمفتاح API خاص بك', onTap: () => open(const AiAssistantScreen())),
+          const SizedBox(height: 12),
+          _ToolTile(icon: Icons.system_update, title: 'التحقق من التحديث', subtitle: const bool.fromEnvironment('WE_CUT_GOOGLE_PLAY') ? 'التحقق عبر Google Play' : 'عرض الإصدار المنشور دون تنزيل تلقائي', onTap: () async { await onCheckUpdates(context); }),
+          const SizedBox(height: 12),
+          _ToolTile(icon: Icons.policy_outlined, title: 'تراخيص البرمجيات', subtitle: 'حقوق أصحاب المكتبات مفتوحة المصدر', onTap: () => showLicensePage(context: context, applicationName: 'WE CUT')),
+          const Text('أدوات بلا موسيقى، مع التركيز على التلاوات والأصوات الطبيعية والخلفيات غير الحية.'),
         ],
       ),
     );
   }
 }
 
-class _PanelCard extends StatelessWidget {
-  const _PanelCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.tags,
-    required this.destination,
-  });
-
+class _ToolTile extends StatelessWidget {
+  const _ToolTile({required this.icon, required this.title, required this.subtitle, required this.onTap});
   final IconData icon;
   final String title;
   final String subtitle;
-  final List<String> tags;
-  final Widget destination;
-
-  static const Color emerald = Color(0xFF4A91C2);
-  static const Color gold = Color(0xFFC6A15B);
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => destination)),
-        child: Container(
-          padding: const EdgeInsets.all(17),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFDCE8F0)),
-            boxShadow: const [
-              BoxShadow(color: Color(0x0D173B33), blurRadius: 18, offset: Offset(0, 7)),
-            ],
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [Color(0xFF5AA6D1), Color(0xFF347CA8)]),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(icon, color: Colors.white, size: 25),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(color: Color(0xFF24465D), fontSize: 16, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 4),
-                    Text(subtitle, style: const TextStyle(color: Color(0xFF718796), fontSize: 11, height: 1.5)),
-                    const SizedBox(height: 9),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 5,
-                      children: tags.map((tag) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(color: const Color(0xFFEDF5FA), borderRadius: BorderRadius.circular(20)),
-                        child: Text(tag, style: const TextStyle(color: emerald, fontSize: 9, fontWeight: FontWeight.w600)),
-                      )).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Icon(Icons.arrow_back_ios_new_rounded, color: gold, size: 15),
-            ],
-          ),
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        leading: CircleAvatar(
+          backgroundColor: const Color(0xFFE2F0FA),
+          foregroundColor: const Color(0xFF285E83),
+          child: Icon(icon),
         ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.chevron_left),
+        onTap: onTap,
       ),
     );
   }

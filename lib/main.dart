@@ -1,14 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/foundation.dart';
 import 'screens/home_screen.dart';
 import 'screens/account_screen.dart';
 import 'screens/audio_panel_screen.dart';
 import 'screens/video_panel_screen.dart';
+import 'services/native_notice_evidence.dart';
 import 'screens/link_download_screen.dart';
 
-Future<void> main() async {
+Future<void> main() => _startApp();
+
+/// The separate QA entrypoint must never contact or register a real account.
+Future<void> startLocalQa() => _startApp(localQa: true);
+
+Future<void> _startApp({bool localQa=false}) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  LicenseRegistry.addLicense(() async* {
+    for (final entry in const {'Cairo':'assets/fonts/OFL-Cairo.txt','Amiri':'assets/fonts/OFL-Amiri.txt'}.entries) {
+      yield LicenseEntryWithLineBreaks([entry.key], await rootBundle.loadString(entry.value));
+    }
+  });
+
+  LicenseRegistry.addLicense(NativeNoticeEvidence.licenseEntries);
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -17,12 +31,23 @@ Future<void> main() async {
     ),
   );
 
-  await AccountScreen.initializeAuth();
-  runApp(const WeCutApp());
+  if (localQa) {
+    AccountScreen.guestChanges.value = true;
+  } else {
+    try {
+      await AccountScreen.initializeAuth();
+    } catch (_) {
+      // Editing and existing local projects remain available offline even if
+      // account setup fails. Authentication actions still require a session.
+      AccountScreen.guestChanges.value = true;
+    }
+  }
+  runApp(WeCutApp(home: localQa ? const HomeScreen() : null));
 }
 
 class WeCutApp extends StatefulWidget {
-  const WeCutApp({super.key});
+  const WeCutApp({super.key,this.home});
+  final Widget? home;
 
   @override
   State<WeCutApp> createState() => _WeCutAppState();
@@ -107,9 +132,7 @@ class _WeCutAppState extends State<WeCutApp> {
           seedColor: primarySeedColor,
           brightness: Brightness.light,
         ),
-        textTheme: GoogleFonts.cairoTextTheme(
-          Theme.of(context).textTheme,
-        ),
+        fontFamily: 'Cairo',
         scaffoldBackgroundColor: const Color(0xFFF5F9FC),
         appBarTheme: const AppBarTheme(
           centerTitle: true,
@@ -152,7 +175,7 @@ class _WeCutAppState extends State<WeCutApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: AccountScreen.canEdit ? const HomeScreen() : const AccountScreen(gateway: true),
+      home: widget.home ?? (AccountScreen.canEdit ? const HomeScreen() : const AccountScreen(gateway: true)),
     );
   }
 }

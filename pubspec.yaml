@@ -20,9 +20,9 @@ dependencies:
   ffmpeg_kit_flutter_new: ^4.7.2
   path_provider: ^2.1.5
   path: ^1.9.1
+  crypto: ^3.0.6
   provider: ^6.1.2
   permission_handler: ^11.3.1
-  google_fonts: ^6.2.1
   shared_preferences: ^2.2.3
   url_launcher: ^6.3.1
   supabase_flutter: 2.17.1
@@ -32,3 +32,16 @@ dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/OFL-Cairo.txt
+    - assets/fonts/OFL-Amiri.txt
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo-Variable.ttf
+    - family: Amiri
+      fonts:
+        - asset: assets/fonts/Amiri-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Amiri-Bold.ttf
+          weight: 700

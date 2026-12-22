@@ -1,0 +1,108 @@
+name: WE CUT signing and source evidence (no publication)
+on:
+  push:
+    branches: [release/we-cut-3.0.0-verification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  persistent-signing:
+    if: github.ref == 'refs/heads/release/we-cut-3.0.0-verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test certificate parser (legacy and current apksigner)
+        run: python3 tests/release_signer_fingerprint_check.py
+      - name: Validate existing release signing key with disposable signature
+        env:
+          WECUT_KEYSTORE_BASE64: ${{ secrets.WECUT_KEYSTORE_BASE64 }}
+          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
+          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
+          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WECUT_KEYSTORE_BASE64" ] || [ -z "$WECUT_KEYSTORE_PASSWORD" ] || [ -z "$WECUT_KEY_ALIAS" ] || [ -z "$WECUT_KEY_PASSWORD" ]; then
+            echo 'RELEASE SIGNING BLOCKED: persistent signing configuration missing'; exit 1
+          fi
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/wecut-signing-validation.XXXXXX")"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$WECUT_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$dir/owner.jks"
+          keytool -exportcert -storetype PKCS12 -keystore "$dir/owner.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" > "$dir/owner-cert.der"
+          owner_sha="$(sha256sum "$dir/owner-cert.der" | cut -d ' ' -f 1)"
+          gh release download android-build-202-1 --repo "$GITHUB_REPOSITORY" --pattern WE-CUT-ARM64.apk --dir "$dir"
+          printf '%s  %s\n' '2bfc6f6ca3b3c592dedbf6904961576f28ceb9f4b29703a5be834b5971bf6ff2' "$dir/WE-CUT-ARM64.apk" | sha256sum -c -
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          test -x "$signer"
+          test -x "$aapt"
+          "$aapt" dump badging "$dir/WE-CUT-ARM64.apk" > "$dir/old-badging.txt"
+          grep '^package:' "$dir/old-badging.txt" | grep -F "name='com.wecut.we_cut' versionCode='2202'"
+          "$signer" verify --print-certs "$dir/WE-CUT-ARM64.apk" > "$dir/old-cert.txt"
+          old_sha="$(python3 scripts/release_signer_fingerprint.py < "$dir/old-cert.txt")"
+          printf 'Published build 202 certificate SHA256: %s\nConfigured public certificate SHA256: %s\n' "$old_sha" "$owner_sha"
+          if [ "$old_sha" != "$owner_sha" ]; then
+            echo 'RELEASE SIGNING BLOCKED: verified certificate genuinely differs from published build 202'
+            exit 1
+          fi
+          # Prove access to the private key on a disposable copy of the old APK.
+          "$signer" sign --ks-type PKCS12 --ks "$dir/owner.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$dir/rehearsal.apk" "$dir/WE-CUT-ARM64.apk"
+          "$signer" verify --print-certs "$dir/rehearsal.apk" > "$dir/rehearsal-cert.txt"
+          rehearsal_sha="$(python3 scripts/release_signer_fingerprint.py < "$dir/rehearsal-cert.txt")"
+          test "$rehearsal_sha" = "$old_sha"
+          "$aapt" dump badging "$dir/rehearsal.apk" > "$dir/new-badging.txt"
+          cmp "$dir/old-badging.txt" "$dir/new-badging.txt"
+          python3 - "$dir/WE-CUT-ARM64.apk" "$dir/rehearsal.apk" <<'PY'
+          import sys, hashlib, re, zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  result={}
+                  for n in z.namelist():
+                      if re.fullmatch(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)",n,re.I): continue
+                      with z.open(n) as f: result[n]=hashlib.file_digest(f,'sha256').hexdigest()
+                  return result
+          assert payload(sys.argv[1]) == payload(sys.argv[2]), "Non-signature APK payload changed"
+          print("Rehearsal: every non-signature ZIP entry matches")
+          PY
+          echo 'SIGNING_REHEARSAL_PASS: original certificate and private signing password verified; no APK uploaded'
+  remaining-native-source-references:
+    if: github.ref == 'refs/heads/release/we-cut-3.0.0-verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate four exact publisher-declared source archive hashes and dav1d tag
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/wecut-source-verification.XXXXXX")"
+          trap 'rm -rf "$dir"' EXIT
+          failed=0
+          verify() {
+            local name="$1" url="$2" hash="$3"
+            if curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 180 "$url" -o "$dir/$name" && printf '%s  %s\n' "$hash" "$dir/$name" | sha256sum -c -; then
+              printf 'SOURCE_ARCHIVE_VERIFIED %s %s\n' "$name" "$hash"
+            else
+              printf 'SOURCE_ARCHIVE_PENDING %s\n' "$name"
+              failed=1
+            fi
+          }
+          verify fontconfig-2.18.4.tar.xz 'https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.18.4/fontconfig-2.18.4.tar.xz' '95013637eff5f81d4871dd16cd098c273264c16d0f9f0b27cc43b81b2794bee3'
+          verify gnutls-3.8.13.tar.xz 'https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.13.tar.xz' 'ffed8ec1bf09c2426d4f14aae377de4753b53e537d685e604e99a8b16ca9c97e'
+          verify libiconv-1.19.1.tar.gz 'https://ftp.gnu.org/gnu/libiconv/libiconv-1.19.1.tar.gz' '9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab'
+          verify nettle-3.10.2.tar.gz 'https://ftp.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz' 'fe9ff51cb1f2abb5e65a6b8c10a92da0ab5ab6eaf26e7fc2b675c45f1fb519b5'
+          if timeout 90 git ls-remote https://code.videolan.org/videolan/dav1d.git 'refs/tags/1.5.5' 'refs/tags/1.5.5^{}' > "$dir/dav1d-tag.txt"; then
+            dav="$(awk '$2=="refs/tags/1.5.5^{}"{print $1}' "$dir/dav1d-tag.txt")"
+            if [ -z "$dav" ]; then dav="$(awk '$2=="refs/tags/1.5.5"{print $1}' "$dir/dav1d-tag.txt")"; fi
+            if [[ "$dav" =~ ^6c7bee685677[0-9a-f]{28}$ ]]; then
+              printf 'SOURCE_COMMIT_VERIFIED dav1d %s\n' "$dav"
+            else
+              echo 'SOURCE_COMMIT_PENDING dav1d (tag does not match publisher prefix)'; failed=1
+            fi
+          else
+            echo 'SOURCE_COMMIT_PENDING dav1d (upstream not reachable)'; failed=1
+          fi
+          echo 'Source origin checks only; corresponding source package, relinking and commercial patent review still required.'
+          exit "$failed"

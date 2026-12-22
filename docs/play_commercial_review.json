@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "status": "pending",
+  "scope": {
+    "territories": "worldwide",
+    "channel": "google-play",
+    "commercial": true,
+    "annual_units": "unknown"
+  },
+  "developer_account": "not_created",
+  "original_apk_certificate_sha256": "2e51204497ade7e7c61221464e3746ab67edc1c3eade58da31477a31a585921c",
+  "reviewed_by": null,
+  "approved_inventory_sha256": null,
+  "owner_release_authorization": null,
+  "evidence": {
+    "open_source_and_license_compatibility": null,
+    "corresponding_source_and_relinking": null,
+    "patents_and_codec_rights_worldwide": null,
+    "third_party_content_and_link_download_rights": null,
+    "privacy_policy_and_data_safety": null,
+    "account_deletion_in_app_and_web": null,
+    "security_and_asset_review": null,
+    "play_signing_certificate_continuity": null,
+    "play_upload_key_and_console_access": null,
+    "paid_distribution_and_store_declarations": null,
+    "signed_device_update_and_regression_QA": null
+  }
+}

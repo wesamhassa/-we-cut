@@ -8,6 +8,8 @@ import 'package:share_plus/share_plus.dart';
 import 'video_panel_screen.dart';
 import 'audio_panel_screen.dart';
 import '../services/ffmpeg_service.dart';
+import '../services/media_intake_policy.dart';
+import '../services/play_link_policy.dart';
 
 class LinkDownloadScreen extends StatefulWidget {
   const LinkDownloadScreen({super.key, this.initialUrl});
@@ -24,6 +26,8 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
   File? _file;
   String _message = '';
   static const _limit = 2 * 1024 * 1024 * 1024;
+  static const _googlePlay = bool.fromEnvironment('WE_CUT_GOOGLE_PLAY');
+  bool _confirmedPermission = false;
   @override
   void initState() {
     super.initState();
@@ -37,6 +41,24 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     _url.dispose();
     super.dispose();
   }
+  Future<HttpClientResponse> _open(HttpClient client,Uri uri,{bool pinterestMedia=false})async{
+    var target=SecureMediaUrl.validate(uri);
+    for(var redirects=0;;redirects++){
+      if(_cancelled)throw const HttpException('تم الإلغاء');
+      if (_googlePlay) PlayLinkPolicy.requireDirectProvider(target);
+      final request=await client.getUrl(target);
+      request.followRedirects=false;
+      request.headers.set(HttpHeaders.acceptHeader,'text/html,video/*,*/*');
+      request.headers.set(HttpHeaders.userAgentHeader,'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36');
+      request.headers.set(HttpHeaders.acceptEncodingHeader,'identity');
+      if(pinterestMedia)request.headers.set(HttpHeaders.refererHeader,'https://www.pinterest.com/');
+      final response=await request.close().timeout(const Duration(seconds:30));
+      if(!SecureMediaUrl.isRedirect(response.statusCode))return response;
+      final location=response.headers.value(HttpHeaders.locationHeader);
+      await response.listen((_){}).cancel();
+      target=SecureMediaUrl.redirect(target,location,redirects);
+    }
+  }
   bool _isFlow(Uri uri) => uri.scheme == 'https' &&
       uri.host.toLowerCase() == 'flow.google.com' &&
       uri.userInfo.isEmpty &&
@@ -47,8 +69,8 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
 
   bool _isGoogleMedia(Uri uri) {
     final host = uri.host.toLowerCase();
-    return uri.scheme == 'https' && uri.userInfo.isEmpty &&
-        (host == 'storage.googleapis.com' ||
+    try { SecureMediaUrl.validate(uri); } catch (_) { return false; }
+    return (host == 'storage.googleapis.com' ||
          host.endsWith('.googleusercontent.com') ||
          host.endsWith('.googlevideo.com') ||
          host == 'flow.google.com' ||
@@ -132,12 +154,22 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
 
   Future<void> _download() async {
     if (_busy) return;
-    final uri = Uri.tryParse(_url.text.trim());
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+    final Uri uri;
+    try{uri=SecureMediaUrl.validate(Uri.tryParse(_url.text.trim()));}catch(_) {
       setState(() => _message = 'أدخل رابط HTTPS للفيديو');
       return;
     }
-    if (['youtu.be', 'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].contains(uri.host.toLowerCase())) {
+    if (_googlePlay) {
+      if (!_confirmedPermission) {
+        setState(() => _message = 'أكد أولاً أن تنزيل الملف مسموح به رسميًا.');
+        return;
+      }
+      try { PlayLinkPolicy.requireDirectProvider(uri); } on FormatException catch (e) {
+        setState(() => _message = e.message);
+        return;
+      }
+    }
+    if (!_googlePlay && ['youtu.be', 'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].contains(uri.host.toLowerCase())) {
       await _downloadYoutube(uri);
       return;
     }
@@ -146,12 +178,9 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     File? partial;
     IOSink? sink;
     try {
-      final request = await client.getUrl(uri);
-      request.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36');
-      request.headers.set(HttpHeaders.acceptHeader, 'text/html,video/*,*/*');
-      var response = await request.close().timeout(const Duration(seconds: 30));
-      final host = uri.host.toLowerCase();
-      if (_isFlow(uri)) {
+      var response=await _open(client,uri);
+      final host=uri.host.toLowerCase();
+      if (!_googlePlay && _isFlow(uri)) {
         if (response.statusCode == 200 &&
             ['text/html', 'application/xhtml+xml'].contains(response.headers.contentType?.mimeType)) {
           response = await _flowMedia(client, uri, response);
@@ -159,7 +188,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
           throw const FormatException('تعذر الوصول إلى رابط Google Flow. تحقق من صلاحية المشاركة وإذن الوصول.');
         }
       }
-      if ((host == 'pin.it' || host == 'pinterest.com' || host.endsWith('.pinterest.com')) &&
+      if (!_googlePlay && (host == 'pin.it' || host == 'pinterest.com' || host.endsWith('.pinterest.com')) &&
           response.statusCode == 200 && (response.headers.contentType?.mimeType == 'text/html' || response.headers.contentType?.mimeType == 'application/xhtml+xml')) {
         final bytes = <int>[];
         await for (final chunk in response.timeout(const Duration(seconds: 30))) {
@@ -184,9 +213,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
           }
         }
         if (media == null) throw const FormatException('لم يُعثر على فيديو عام قابل للتنزيل في صفحة Pinterest');
-        final mediaRequest = await client.getUrl(media);
-        mediaRequest.headers.set(HttpHeaders.refererHeader, 'https://www.pinterest.com/');
-        response = await mediaRequest.close().timeout(const Duration(seconds: 30));
+        response=await _open(client,media,pinterestMedia:true);
       }
       if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
       const extensions = {'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/x-matroska':'mkv','video/x-msvideo':'avi','video/3gpp':'3gp'};
@@ -211,7 +238,9 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
       await sink.close();
       sink = null;
       if (_cancelled || received == 0 || (total > 0 && total != received)) throw const HttpException('التحميل غير مكتمل');
-      final saved = await partial.rename(target.path);
+      final checkedExt=await MediaIntakePolicy.inspect(partial,originalName:target.path,fallbackExtension:ext);
+      if(!extensions.values.contains(checkedExt))throw const FormatException('الرد ليس حاوية فيديو مدعومة.');
+      final saved = await partial.rename(target.path.substring(0,target.path.lastIndexOf('.')+1)+checkedExt);
       partial = null;
       if (mounted) setState(() { _file = saved; _message = 'تم التحميل'; });
     } catch (e) {
@@ -283,6 +312,8 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
       if (_cancelled || received == 0 || (total > 0 && received != total)) {
         throw const HttpException('التحميل غير مكتمل');
       }
+      final checked = await MediaIntakePolicy.inspect(partial,originalName:target.path,fallbackExtension:'mp4');
+      if (checked != 'mp4') throw const FormatException('الملف ليس MP4 مدعومًا');
       final saved = await partial.rename(target.path);
       partial = null;
       if (mounted) setState(() { _file = saved; _message = 'تم تنزيل الفيديو'; });
@@ -295,7 +326,7 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
     } finally {
       try { await sink?.close(); } catch (_) {}
       try { await partial?.delete(); } catch (_) {}
-      yt.close();
+      try { yt.close(); } catch (_) {}
       _youtube = null;
       if (mounted) setState(() => _busy = false);
     }
@@ -317,15 +348,16 @@ class _LinkDownloadScreenState extends State<LinkDownloadScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('تحميل فيديو من رابط')),
     body: ListView(padding: const EdgeInsets.all(20), children: [
-      const Text('استخدم رابط فيديو مباشر أو رابط مشاركة YouTube أو Pinterest أو Google Flow لفيديو لديك إذن بتنزيله.'),
+      const Text(_googlePlay ? 'استخدم رابط HTTPS مباشر لملف فيديو يتيح ناشره تنزيله رسميًا، أو استورد ملفًا من هاتفك بعد تنزيله بالطريقة الرسمية.' : 'استخدم رابط فيديو مباشر أو رابط مشاركة YouTube أو Pinterest أو Google Flow لفيديو لديك إذن بتنزيله.'),
       const SizedBox(height: 16),
-      TextField(controller: _url, onChanged: (_) => setState(() {}), enabled: !_busy, keyboardType: TextInputType.url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الفيديو', border: OutlineInputBorder())),
-      TextButton.icon(onPressed: _busy ? null : () async { final data = await Clipboard.getData(Clipboard.kTextPlain); if (mounted) setState(() => _url.text = data?.text ?? ''); }, icon: const Icon(Icons.content_paste), label: const Text('لصق الرابط')),
-      FilledButton.icon(onPressed: _busy ? null : _download, icon: const Icon(Icons.download), label: const Text('تحميل بالجودة الأصلية')),
+      TextField(controller: _url, onChanged: (_) => setState(() => _confirmedPermission = false), enabled: !_busy, keyboardType: TextInputType.url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الفيديو', border: OutlineInputBorder())),
+      TextButton.icon(onPressed: _busy ? null : () async { final data = await Clipboard.getData(Clipboard.kTextPlain); if (mounted) setState(() { _url.text = data?.text ?? ''; _confirmedPermission = false; }); }, icon: const Icon(Icons.content_paste), label: const Text('لصق الرابط')),
+      if (_googlePlay) CheckboxListTile(value: _confirmedPermission, onChanged: _busy ? null : (value) => setState(() => _confirmedPermission = value ?? false), title: const Text('لدي حق تنزيل هذا الملف باستخدام الرابط الرسمي المباشر.')),
+      FilledButton.icon(onPressed: _busy || (_googlePlay && !_confirmedPermission) ? null : _download, icon: const Icon(Icons.download), label: const Text('تحميل بالجودة الأصلية')),
       if (_busy) ...[
         LinearProgressIndicator(value: _progress),
         if (_progress != null) Text('${(_progress! * 100).round()}%'),
-        if (_client != null) OutlinedButton(onPressed: () { _cancelled = true; _client?.close(force: true); }, child: const Text('إلغاء التحميل')),
+        if (_client != null || _youtube != null) OutlinedButton(onPressed: () { _cancelled = true; _client?.close(force: true); _youtube?.close(); }, child: const Text('إلغاء التحميل')),
       ],
       Text(_message),
       if (_file != null && !_busy) ...[

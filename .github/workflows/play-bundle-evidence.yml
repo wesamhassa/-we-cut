@@ -1,0 +1,194 @@
+name: WE CUT Google Play AAB evidence (no publication)
+on:
+  push:
+    branches: [release/we-cut-3.0.0-final-preparation]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wecut-play-evidence-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  review-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the commercial review guard and report blockers
+        run: |
+          python3 tests/play_release_review_check.py
+          python3 tests/play_bundle_audit_check.py
+          python3 scripts/check_play_release_review.py --report-only
+  play-evidence:
+    if: github.ref == 'refs/heads/release/we-cut-3.0.0-final-preparation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Exercise QA watchdog failure and cleanup paths
+        run: python3 tests/candidate_watchdog_check.py
+      - name: Check high-resolution evidence gate
+        run: |
+          python3 tests/high_resolution_report_check.py
+          python3 tests/android_fixture_transport_check.py
+          python3 tests/compare_verified_export_candidates_check.py
+      - name: Generate Android platform files
+        run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
+
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
+
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
+      - name: Resolve isolated candidate dependency
+        run: |
+          git show HEAD:pubspec.lock > pubspec.lock
+          python3 scripts/lgpl_candidate.py --prepare .
+          git show HEAD:release/candidate-pubspec.lock > pubspec.lock
+          echo '83614a06af970f17e10567cf191623bce8b55d7ebe5557ce835676e2045f6db7  pubspec.lock' | sha256sum -c -
+          flutter pub get --enforce-lockfile
+          cmp pubspec.lock release/candidate-pubspec.lock
+          flutter pub deps --json > "$RUNNER_TEMP/candidate-deps.json"
+          python3 - "$RUNNER_TEMP/candidate-deps.json" <<'PY'
+          import json, sys
+          data = {p['name']:p['version'] for p in json.load(open(sys.argv[1]))['packages']}
+          assert data['ffmpeg_kit_flutter_new_full'] == '3.0.0'
+          assert 'ffmpeg_kit_flutter_new' not in data
+          PY
+          sha256sum pubspec.lock
+          echo '=== WE CUT CANDIDATE LOCK BEGIN ==='
+          cat pubspec.lock
+          echo '=== WE CUT CANDIDATE LOCK END ==='
+      - name: Check Dart API compatibility (not codec parity)
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Verify Google Play authorized direct-link policy
+        run: dart run tests/play_link_policy_check.dart
+      - name: Verify stable and candidate encoder policies
+        run: dart run tests/h264_encoder_policy_check.dart
+      - name: Verify native filter policy in both configurations
+        run: |
+          dart run tests/native_filter_policy_check.dart
+          dart run --define=WE_CUT_LGPL_CANDIDATE=true tests/native_filter_policy_check.dart
+      - name: Verify and prepare exact Android NDK (bounded retry)
+        run: |
+          python3 tests/flutter_apk_build_retry_check.py
+          python3 tests/android_ndk_preflight_check.py
+          bash scripts/prepare_android_ndk.sh
+      - name: Resolve exact AAR for notices (ARM64, transient only)
+        run: |
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub --build-number=203 --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 tests/ffmpeg_native_payload_check.py
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --prepare android/app/src/main/assets/wecut_ffmpeg_notices
+      - name: Build local Android App Bundle for Play technical evidence
+        run: |
+          set -euo pipefail
+          flutter build appbundle --release --no-pub --build-number=4204 --dart-define=WE_CUT_LGPL_CANDIDATE=true --dart-define=WE_CUT_GOOGLE_PLAY=true
+          test -s build/app/outputs/bundle/release/app-release.aab
+      - name: Obtain pinned official bundletool and validate the local AAB
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/wecut-play"
+          mkdir -p "$dir"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 180 'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar' -o "$dir/bundletool.jar"
+          printf '%s  %s\n' 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' "$dir/bundletool.jar" | sha256sum -c -
+          bundle=build/app/outputs/bundle/release/app-release.aab
+          java -jar "$dir/bundletool.jar" validate --bundle="$bundle"
+          java -jar "$dir/bundletool.jar" dump manifest --bundle="$bundle" > "$dir/manifest.xml"
+          java -jar "$dir/bundletool.jar" dump config --bundle="$bundle" > "$dir/config.txt"
+          grep -F PAGE_ALIGNMENT_16K "$dir/config.txt"
+          # Never use the owner's private key for an unapproved commercial build.
+          keytool -genkeypair -keystore "$dir/test.jks" -storepass android -keypass android -alias androiddebugkey -dname 'CN=Disposable WE CUT QA' -keyalg RSA -keysize 2048 -validity 2
+          java -jar "$dir/bundletool.jar" build-apks --bundle="$bundle" --output="$dir/test.apks" --mode=universal --ks="$dir/test.jks" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android
+          unzip -p "$dir/test.apks" universal.apk > "$dir/universal.apk"
+          test -s "$dir/universal.apk"
+          python3 scripts/audit_play_bundle.py --bundle "$bundle" --apk "$dir/universal.apk" --baseline release/play-native-baseline.json --manifest "$dir/manifest.xml" --notices android/app/src/main/assets/wecut_ffmpeg_notices
+          python3 scripts/audit_android_apk.py "$dir/universal.apk" --strict
+          zipalign="$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -n 1)"
+          "$zipalign" -c -P 16 4 "$dir/universal.apk"
+          sha256sum "$bundle"
+      - name: Record the actual Play candidate inventory (not legal approval)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/wecut-play"
+          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain) > "$dir/gradle-deps.txt"
+          python3 scripts/audit_dependency_inventory.py \
+            --review docs/release_compliance.json \
+            --font-manifest docs/font_provenance.json \
+            --deps "$RUNNER_TEMP/candidate-deps.json" \
+            --config .dart_tool/package_config.json \
+            --lock pubspec.lock \
+            --gradle "$dir/gradle-deps.txt" \
+            --gradle-cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" \
+            --ffmpeg-coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 \
+            --apk "$dir/universal.apk" \
+            --model android/app/src/main/assets/wecut_selfie_segmenter.tflite \
+            --output "$dir/inventory.json"
+          python3 scripts/audit_flutter_engine_licenses.py --graph "$dir/gradle-deps.txt" --apk "$dir/universal.apk"
+          digest="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["inventory_sha256"])' "$dir/inventory.json")"
+          python3 scripts/check_play_release_review.py --inventory-sha256 "$digest" --report-only
+          echo 'PLAY_AAB_EVIDENCE_COMPLETE: no APK or AAB uploaded; production remains blocked until review and console approval'
+      - name: Remove all local packages regardless of outcome
+        if: always()
+        run: rm -rf build/app/outputs/flutter-apk build/app/outputs/bundle "$RUNNER_TEMP/wecut-play"

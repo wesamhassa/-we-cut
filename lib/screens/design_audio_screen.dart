@@ -10,6 +10,11 @@ import 'package:share_plus/share_plus.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:just_audio/just_audio.dart';
+import '../services/brand_watermark.dart';
+import '../services/design_audio_plan.dart';
+import '../services/h264_encoder_policy.dart';
+import '../services/media_import_service.dart';
+import '../services/media_intake_policy.dart';
 
 class _Layer {
   _Layer(this.path);
@@ -49,14 +54,21 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
   }
   Future<void> _pick(bool audio) async {
     if (_busy) return;
+    setState(() => _busy = true);
     try {
       final result = await FilePicker.platform.pickFiles(
         type: audio ? FileType.audio : FileType.image, allowMultiple: true);
       if (!mounted || result == null) return;
+      final files=<File>[];
+      final remaining=audio?12-_tracks.length:30-_layers.length;
+      for(final file in result.files.take(remaining)) {
+        files.add(await MediaImportService.importPickedFile(pickedFile:file,subFolder:'design_source',
+            prefix:audio?'audio':'image',fallbackExtension:audio?'m4a':'png'));
+      }
+      if(!mounted)return;
       setState(() {
-        for (final file in result.files) {
+        for (final file in files) {
           final path = file.path;
-          if (path == null) continue;
           if (audio && _tracks.length < 12) {
             _tracks.add(_Track(path));
           } else if (!audio && _layers.length < 30) {
@@ -69,6 +81,8 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
       });
     } catch (e) {
       if (mounted) setState(() => _message = 'تعذر الاستيراد: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
   Future<Directory> _outputDir() async {
@@ -138,14 +152,19 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
           child: Text(DateTime.fromMicrosecondsSinceEpoch(int.tryParse(d.path.split('_').last) ?? 0).toLocal().toString().split('.').first))],
       ));
       if (dir == null || !mounted) return;
-      final data = jsonDecode(await File('${dir.path}/project.json').readAsString()) as Map<String,dynamic>;
+      final project=File('${dir.path}/project.json');
+      if(await project.length()>1024*1024)throw const FormatException('ملف المشروع كبير جدًا');
+      final data = jsonDecode(await project.readAsString()) as Map<String,dynamic>;
       if (data['version'] != 1) throw const FormatException('نسخة مشروع غير مدعومة');
-      double number(dynamic v) => (v as num).toDouble();
+      double number(dynamic v) { final n=(v as num).toDouble(); if(!n.isFinite)throw const FormatException('قيمة غير صالحة'); return n; }
       Future<String> asset(dynamic value) async {
         final name = value as String;
         if (!RegExp(r'^[a-zA-Z0-9_.-]+$').hasMatch(name) || name == '.' || name == '..') throw const FormatException('مسار غير صالح');
         final file = File('${dir.path}/$name');
         if (!await file.exists()) throw const FormatException('ملف من المشروع مفقود');
+        final resolved=await file.resolveSymbolicLinks();
+        if(!resolved.startsWith('${await dir.resolveSymbolicLinks()}/'))throw const FormatException('مسار خارج المشروع');
+        await MediaIntakePolicy.inspect(file);
         return file.path;
       }
       final layers = <_Layer>[];
@@ -205,7 +224,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw StateError('تعذر إنشاء الصورة');
-      return File('${dir.path}/design_${DateTime.now().microsecondsSinceEpoch}.png')
+      return await File('${dir.path}/design_${DateTime.now().microsecondsSinceEpoch}.png')
           .writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
     } finally { image.dispose(); }
   }
@@ -218,6 +237,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
     setState(() { _busy = true; _selected = null; _result = null; _message = 'جار التصدير'; });
     File? partial;
     File? temporaryImage;
+    Directory? logoDir;
     try {
       await _player.stop();
       await WidgetsBinding.instance.endOfFrame;
@@ -227,28 +247,37 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
         partial = await _png(dir);
       } else {
         final args = <String>['-y'];
-        for (final track in _tracks) { args.addAll(['-i', track.path]); }
+        var audioOffset=0;
+        if(kind=='mp4') {
+          temporaryImage=await _png(dir);
+          args.addAll(['-loop','1','-framerate','25',...MediaIntakePolicy.inputOptions,'-i',temporaryImage.path]);
+          audioOffset=1;
+          {
+            final cache=await getTemporaryDirectory();
+            logoDir=await cache.createTemp('wecut_design_');
+            final mark=File('${logoDir.path}/wecut.png');
+            await BrandWatermark.write(mark);
+            args.addAll([...MediaIntakePolicy.inputOptions,'-i',mark.path]);
+            audioOffset=2;
+          }
+        }
+        for (final track in _tracks) {
+          await MediaIntakePolicy.inspect(File(track.path));
+          args.addAll([...MediaIntakePolicy.inputOptions,'-i',track.path]);
+        }
         final filters = <String>[];
         for (var i = 0; i < _tracks.length; i++) {
-          filters.add('[$i:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${_tracks[i].volume}[a$i]');
+          final t=_tracks[i];
+          filters.add(DesignAudioPlan.trackFilter(inputIndex:i+audioOffset,outputIndex:i,
+            start:t.start,end:t.end,delay:t.delay,volume:t.volume,mix:_mix));
         }
-        final labels = List.generate(_tracks.length, (i) => '[a$i]').join();
-        if (_tracks.length == 1) {
-          filters.add('${labels}anull[outa]');
-        } else if (_mix) {
-          filters.add('${labels}amix=inputs=${_tracks.length}:duration=longest:normalize=1[outa]');
-        } else {
-          filters.add('${labels}concat=n=${_tracks.length}:v=0:a=1[outa]');
-        }
+        filters.add(DesignAudioPlan.combine(_tracks.length,mix:_mix));
         final output = '${dir.path}/studio_${DateTime.now().microsecondsSinceEpoch}.$kind';
         partial = File(output);
-        if (kind == 'mp4') {
-          temporaryImage = await _png(dir);
-          args.addAll(['-loop','1','-framerate','25','-i',temporaryImage.path]);
-        }
+        if(kind=='mp4')filters.add(BrandWatermark.graph('scale=trunc(iw/2)*2:trunc(ih/2)*2'));
         args.addAll(['-filter_complex', filters.join(';'), '-map', '[outa]']);
         if (kind == 'mp4') {
-          args.addAll(['-map','${_tracks.length}:v:0','-vf','scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p','-c:v','libx264','-preset','veryfast','-shortest','-movflags','+faststart']);
+          args.addAll(['-map','[branded]',...H264EncoderPolicy.arguments(crf:23,maxEdge:_ratio<1?1920:1080,fps:25),'-shortest','-movflags','+faststart']);
         } else { args.add('-vn'); }
         args.addAll(['-c:a','aac','-b:a','192k',output]);
         final session = await FFmpegKit.executeWithArguments(args);
@@ -265,6 +294,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
     } finally {
       try { if (partial != null && await partial.exists()) await partial.delete(); } catch (_) {}
       try { if (temporaryImage != null) await temporaryImage.delete(); } catch (_) {}
+      try { await logoDir?.delete(recursive:true); } catch (_) {}
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -298,16 +328,24 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
                   layer.y = (layer.y + d.delta.dy/c.maxHeight).clamp(-.8,.95).toDouble();
                 }),
                 child: DecoratedBox(decoration: BoxDecoration(border: _selected == layer ? Border.all(color: Colors.blue, width: 2) : null),
-                  child: Opacity(opacity: layer.opacity, child: Image.file(File(layer.path), fit: BoxFit.contain, errorBuilder: (_,__,___) => const Icon(Icons.broken_image)))))),
-          if (_caption.text.isNotEmpty) Positioned(left: 8, right: 8, bottom: 12, child: Text(_caption.text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold, shadows: [Shadow(color: Colors.black, blurRadius: 5)]))),
+                  child: Opacity(opacity: layer.opacity, child: Transform.rotate(angle:layer.angle*math.pi/180,
+                    child:Image.file(File(layer.path), fit:layer.fill?BoxFit.cover:BoxFit.contain, errorBuilder: (_,__,___) => const Icon(Icons.broken_image))))))),
+          if (_caption.text.isNotEmpty) Positioned(left: 8, right: 8, bottom: 12, child: Text(_caption.text, textAlign: TextAlign.center, style: TextStyle(color:_textColor, fontSize:_textSize, fontWeight:_bold?FontWeight.bold:FontWeight.normal, shadows:const [Shadow(color: Colors.black, blurRadius: 5)]))),
         ]))))),
       Wrap(spacing: 8, children: [for (final color in [Colors.white, Colors.black, Colors.lightBlue.shade100, Colors.amber.shade100]) IconButton(onPressed: _busy ? null : () => setState(() => _background = color), icon: CircleAvatar(backgroundColor: color, child: const Icon(Icons.circle_outlined)))]),
       TextField(controller: _caption, enabled: !_busy, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'نص عربي على التصميم')),
+      Slider(value:_textSize,min:12,max:64,onChanged:_busy?null:(v)=>setState(()=>_textSize=v)),
+      SwitchListTile(title:const Text('نص عريض'),value:_bold,onChanged:_busy?null:(v)=>setState(()=>_bold=v)),
+      Wrap(spacing:8,children:[for(final color in [Colors.white,Colors.black,Colors.blue,Colors.amber])
+        IconButton(tooltip:'لون النص',onPressed:_busy?null:()=>setState(()=>_textColor=color),icon:Icon(Icons.text_fields,color:color))]),
       if (_selected != null) ...[
         const Text('حجم الصورة المحددة'),
         Slider(value: _selected!.size, min: .1, max: 1.5, onChanged: _busy ? null : (v) => setState(() => _selected!.size = v)),
         const Text('الشفافية'),
         Slider(value: _selected!.opacity, onChanged: _busy ? null : (v) => setState(() => _selected!.opacity = v)),
+        const Text('دوران الصورة'),
+        Slider(value:_selected!.angle,min:-180,max:180,onChanged:_busy?null:(v)=>setState(()=>_selected!.angle=v)),
+        SwitchListTile(title:const Text('ملء مساحة الطبقة'),value:_selected!.fill,onChanged:_busy?null:(v)=>setState(()=>_selected!.fill=v)),
         Wrap(children: [
           TextButton(onPressed: _busy ? null : () => setState(() { final l = _selected!; _layers.remove(l); _layers.add(l); }), child: const Text('إلى الأمام')),
           TextButton(onPressed: _busy ? null : () => setState(() { final l = _selected!; _layers.remove(l); _layers.insert(0,l); }), child: const Text('إلى الخلف')),
@@ -324,10 +362,13 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
             IconButton(icon: const Icon(Icons.delete_outline), onPressed: _busy ? null : () => setState(() => _tracks.removeAt(i))),
           ])),
         Slider(value: _tracks[i].volume, onChanged: _busy ? null : (v) => setState(() => _tracks[i].volume = v)),
+        TextButton.icon(onPressed:_busy?null:()=>_timing(_tracks[i]),icon:const Icon(Icons.timer_outlined),label:const Text('قص وتوقيت المسار')),
       ],
       TextButton(onPressed: () => _player.stop(), child: const Text('إيقاف المعاينة')),
       if (_busy) const LinearProgressIndicator(),
       Wrap(spacing: 8, children: [
+        OutlinedButton(onPressed:_busy?null:_saveProject,child:const Text('حفظ المشروع')),
+        OutlinedButton(onPressed:_busy?null:_openProject,child:const Text('فتح مشروع')),
         FilledButton(onPressed: _busy ? null : () => _export('png'), child: const Text('تصدير PNG')),
         FilledButton(onPressed: _busy ? null : () => _export('m4a'), child: const Text('دمج وتصدير الصوت')),
         FilledButton(onPressed: _busy ? null : () => _export('mp4'), child: const Text('تصدير التصميم مع الصوت MP4')),

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "status": "pending",
+  "distribution": "undecided",
+  "reviewed_by": null,
+  "license_evidence": null,
+  "source_compliance": null,
+  "asset_compliance": null,
+  "security_review": null,
+  "device_qa": null,
+  "inventory_sha256": null
+}

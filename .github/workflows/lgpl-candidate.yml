@@ -1,0 +1,273 @@
+name: Experimental LGPL engine candidate
+on:
+  push:
+    branches: [design/modern-we-cut-ui]
+    paths:
+      - 'scripts/lgpl_candidate.py'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'android/app/src/main/kotlin/com/wecut/we_cut/NativeNoticeChannel.kt'
+      - 'android/app/src/main/kotlin/com/wecut/we_cut/MainActivity.kt'
+      - 'lib/services/native_notice_evidence.dart'
+      - 'scripts/prepare_android_ndk.sh'
+      - 'scripts/run_flutter_apk_build.sh'
+      - 'tests/flutter_apk_build_retry_check.py'
+      - 'scripts/prepare_android_emulator.sh'
+      - 'tests/android_emulator_preflight_check.py'
+      - 'tests/android_ndk_preflight_check.py'
+      - 'lib/services/brand_watermark.dart'
+      - 'lib/services/pro_export_plan.dart'
+      - 'lib/services/pro_export_service.dart'
+      - 'lib/services/smart_edit_plan.dart'
+      - 'lib/services/native_filter_policy.dart'
+      - 'lib/services/effects_plan.dart'
+      - 'lib/services/ffmpeg_service.dart'
+      - 'lib/services/effects_render_service.dart'
+      - 'lib/screens/smart_studio_screen.dart'
+      - 'tests/native_filter_policy_check.dart'
+      - 'scripts/configure_compact_packaging.py'
+      - 'scripts/package_size_experiment.py'
+      - 'scripts/audit_android_licenses.py'
+      - 'scripts/audit_ffmpeg_native_payload.py'
+      - 'tests/ffmpeg_native_payload_check.py'
+      - 'scripts/audit_flutter_engine_licenses.py'
+      - 'tests/flutter_engine_license_check.py'
+      - 'docs/licenses/flutter-engine-95122026668/LICENSE'
+      - 'tests/android_license_evidence_check.py'
+      - 'tests/android_encode_benchmark.dart'
+      - 'tests/qa_audio_tone.dart'
+      - 'tests/qa_audio_tone_check.dart'
+      - 'scripts/compare_verified_export_candidates.py'
+      - 'tests/compare_verified_export_candidates_check.py'
+      - 'lib/services/h264_encoder_policy.dart'
+      - 'tests/h264_encoder_policy_check.dart'
+      - 'tests/android_candidate_smoke.dart'
+      - 'scripts/run_android_candidate_qa.sh'
+      - 'scripts/validate_android_candidate_report.py'
+      - 'scripts/run_android_runtime_qa.sh'
+      - 'scripts/validate_high_resolution_report.py'
+      - 'scripts/prepare_high_resolution_fixtures.py'
+      - 'scripts/push_android_qa_fixtures.sh'
+      - 'tests/android_fixture_transport_check.py'
+      - 'lib/services/render_performance_policy.dart'
+      - 'tests/high_resolution_report_check.py'
+      - 'tests/android_runtime_smoke.dart'
+      - 'lib/main.dart'
+      - 'lib/screens/home_screen.dart'
+      - 'lib/screens/professional_export_screen.dart'
+      - 'lib/services/text_overlay_geometry.dart'
+      - 'tests/candidate_watchdog_check.py'
+      - '.github/workflows/lgpl-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check-candidate:
+    if: github.ref == 'refs/heads/design/modern-we-cut-ui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Exercise QA watchdog failure and cleanup paths
+        run: python3 tests/candidate_watchdog_check.py
+      - name: Check high-resolution evidence gate
+        run: |
+          python3 tests/high_resolution_report_check.py
+          python3 tests/android_fixture_transport_check.py
+          python3 tests/compare_verified_export_candidates_check.py
+      - name: Generate Android platform files
+        run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
+
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
+
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
+      - name: Resolve isolated candidate dependency
+        run: |
+          python3 scripts/lgpl_candidate.py --prepare .
+          flutter pub get
+          flutter pub deps --json > "$RUNNER_TEMP/candidate-deps.json"
+          python3 - "$RUNNER_TEMP/candidate-deps.json" <<'PY'
+          import json, sys
+          data = {p['name']:p['version'] for p in json.load(open(sys.argv[1]))['packages']}
+          assert data['ffmpeg_kit_flutter_new_full'] == '3.0.0'
+          assert 'ffmpeg_kit_flutter_new' not in data
+          PY
+          sha256sum pubspec.lock
+      - name: Check Dart API compatibility (not codec parity)
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Verify stable and candidate encoder policies
+        run: dart run tests/h264_encoder_policy_check.dart
+      - name: Verify native filter policy in both configurations
+        run: |
+          dart run tests/native_filter_policy_check.dart
+          dart run --define=WE_CUT_LGPL_CANDIDATE=true tests/native_filter_policy_check.dart
+      - name: Verify and prepare exact Android NDK (bounded retry)
+        run: |
+          python3 tests/flutter_apk_build_retry_check.py
+          python3 tests/android_ndk_preflight_check.py
+          bash scripts/prepare_android_ndk.sh
+      - name: Compile isolated ARM64 candidate locally
+        run: bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=WE_CUT_LGPL_CANDIDATE=true
+      - name: Preserve exact candidate AAR licenses and rebuild isolated ARM64
+        run: |
+          python3 tests/ffmpeg_native_payload_check.py
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --prepare android/app/src/main/assets/wecut_ffmpeg_notices
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk --require-notices
+      - name: Check native candidate evidence and 16 KiB alignment
+        run: |
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          python3 scripts/lgpl_candidate.py --audit "$apk"
+          python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a
+      - name: Verify Flutter engine license in candidate ARM64 package
+        run: |
+          python3 tests/flutter_engine_license_check.py
+          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain) > "$RUNNER_TEMP/candidate-flutter-graph.txt"
+          python3 scripts/audit_flutter_engine_licenses.py --graph "$RUNNER_TEMP/candidate-flutter-graph.txt" --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+      - name: Measure compact ARM64 candidate with preserved exact notices
+        run: |
+          set -euo pipefail
+          trial="$(mktemp -d "$RUNNER_TEMP/wecut-candidate-compact.XXXXXX")"
+          trap 'rm -rf "$trial"' EXIT
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          cp "$apk" "$trial/standard.apk"
+          python3 scripts/configure_compact_packaging.py android/app/build.gradle.kts
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 scripts/audit_android_apk.py "$apk" --expected-abi arm64-v8a --strict
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$signer" verify --print-certs "$apk"
+          python3 scripts/package_size_experiment.py "$trial/standard.apk" "$apk"
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk "$apk" --require-notices
+          echo "Compact candidate measured; no APK uploaded."
+      - name: Build isolated Android runtime test
+        run: bash scripts/run_flutter_apk_build.sh --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_candidate_smoke.dart --dart-define=WE_CUT_LGPL_CANDIDATE=true
+      - name: Check candidate emulator binary and packaged native notices
+        run: |
+          python3 scripts/package_size_experiment.py build/app/outputs/flutter-apk/app-x86_64-debug.apk --abi x86_64 --verify-mode compact
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk build/app/outputs/flutter-apk/app-x86_64-debug.apk --require-notices
+      - name: Build and audit separate compact candidate visual QA entrypoint
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-x86_64-debug.apk
+          cp "$apk" "$RUNNER_TEMP/wecut-candidate-engine-qa.apk"
+          bash scripts/run_flutter_apk_build.sh --debug --split-per-abi --target-platform android-x64 --no-pub --target tests/android_runtime_smoke.dart --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 scripts/package_size_experiment.py "$apk" --abi x86_64 --verify-mode compact
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --apk "$apk" --require-notices
+          mv "$apk" "$RUNNER_TEMP/wecut-candidate-visual-qa.apk"
+          mv "$RUNNER_TEMP/wecut-candidate-engine-qa.apk" "$apk"
+      - name: Enable KVM on runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check audio signal quality detector
+        run: dart run tests/qa_audio_tone_check.dart
+      - name: Prepare common high-resolution QA source files (host only)
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python3 scripts/prepare_high_resolution_fixtures.py "$RUNNER_TEMP/wecut-highres-fixtures"
+      - name: Prepare emulator SDK (bounded retry)
+        run: |
+          python3 tests/android_emulator_preflight_check.py
+          bash scripts/prepare_android_emulator.sh
+      - name: Verify actual candidate quality and graph compatibility
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            bash scripts/run_android_candidate_qa.sh
+            WE_CUT_QA_APK="$RUNNER_TEMP/wecut-candidate-visual-qa.apk" WE_CUT_QA_ENCODER=libopenh264 WE_CUT_QA_PACKAGING=compact bash scripts/run_android_runtime_qa.sh
+      - name: Archive only candidate visual evidence (never APK)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: we-cut-candidate-visual-qa
+          path: |
+            qa-evidence/home.png
+            qa-evidence/export.png
+            qa-evidence/arabic-frame.png
+            qa-evidence/watermark-frame.png
+            qa-evidence/report.json
+          if-no-files-found: error
+      - name: Audit exact candidate AAR and Maven license metadata
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/android_license_evidence_check.py
+          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain) > "$RUNNER_TEMP/candidate-gradle-deps.txt"
+          python3 scripts/audit_android_licenses.py --graph "$RUNNER_TEMP/candidate-gradle-deps.txt" --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --expected com.antonkarpenko:ffmpeg-kit-full:2.3.0 --require-notices
+      - name: Remove isolated build output
+        if: always()
+        run: |
+          rm -rf build/app/outputs/flutter-apk
+          rm -f "$RUNNER_TEMP/wecut-candidate-engine-qa.apk" "$RUNNER_TEMP/wecut-candidate-visual-qa.apk"

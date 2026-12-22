@@ -1,0 +1,261 @@
+{
+  "inventory_sha256": "fc12dd6b4bf429f5e12ba8ce286e2718231944e0670247b88bc4ef14b9f6f376",
+  "lock_sha256": "83614a06af970f17e10567cf191623bce8b55d7ebe5557ce835676e2045f6db7",
+  "native_libraries": [
+    {
+      "path": "lib/arm64-v8a/libapp.so",
+      "bytes": 9765848,
+      "sha256": "0fb7c38da950b96fcfaa3def30195ab0907798e11d8499f984cb452304637c22"
+    },
+    {
+      "path": "lib/arm64-v8a/libavcodec.so",
+      "bytes": 20664744,
+      "sha256": "64dd4bf287d7b22ce563eadc257369142eefad98aa0926e3fc28526bc1d2b59f"
+    },
+    {
+      "path": "lib/arm64-v8a/libavdevice.so",
+      "bytes": 55384,
+      "sha256": "7ba0974df079359cafec3f1652cc46b76409d84c24bce0bb6ac40c2ff4ffca12"
+    },
+    {
+      "path": "lib/arm64-v8a/libavfilter.so",
+      "bytes": 9172824,
+      "sha256": "fa71d86f3f452da9baf914225a35bdad7afa0c7ce483785487a8f3cb62708df1"
+    },
+    {
+      "path": "lib/arm64-v8a/libavformat.so",
+      "bytes": 8903872,
+      "sha256": "6d0c2e9e00dda7c908499e6269f93c71e00898331a6a17cb9b843ead5c3c3f0c"
+    },
+    {
+      "path": "lib/arm64-v8a/libavutil.so",
+      "bytes": 553880,
+      "sha256": "a170cb7f2e88682c8731567938df16a0791953e7a10fd0a7d41dd590435423ec"
+    },
+    {
+      "path": "lib/arm64-v8a/libc++_shared.so",
+      "bytes": 1374336,
+      "sha256": "c4c2fe5cbcb1fba0003a31fc7ab29a9bb12df6cc187ec45a806462540e83d93b"
+    },
+    {
+      "path": "lib/arm64-v8a/libdartjni.so",
+      "bytes": 131792,
+      "sha256": "b1399741087ed0ae48aa1bc29e4b66cd0e96b082b32d28fdf5157c39bb1ec72f"
+    },
+    {
+      "path": "lib/arm64-v8a/libdatastore_shared_counter.so",
+      "bytes": 7784,
+      "sha256": "178f89a2c6c9234ddf980dd4cd1f3616186a46b2b932aafa6707abd04c5fd76a"
+    },
+    {
+      "path": "lib/arm64-v8a/libffmpegkit.so",
+      "bytes": 464912,
+      "sha256": "8f811e10a7a0026f72ef698e7aca0d8f3f213e40b2e887eb0b0a885dfa26c6ca"
+    },
+    {
+      "path": "lib/arm64-v8a/libffmpegkit_abidetect.so",
+      "bytes": 37616,
+      "sha256": "caa5709f90de70431512c2ae2adf0edaf4fc541b5d91956544275321f792cf6b"
+    },
+    {
+      "path": "lib/arm64-v8a/libflutter.so",
+      "bytes": 11346624,
+      "sha256": "9370c34473be5c35119881c8ed97487da1023b7db48a6dbf612dd7653ed4f4ed"
+    },
+    {
+      "path": "lib/arm64-v8a/libmediapipe_tasks_vision_jni.so",
+      "bytes": 14340440,
+      "sha256": "2f51b2ab98ca8decbf5c4a8a5c8fdadb7e8cfa2c02409d6543843e4fd353851b"
+    },
+    {
+      "path": "lib/arm64-v8a/libswresample.so",
+      "bytes": 211584,
+      "sha256": "bf1ad1f039430189b0f2e722b3c99ebaaddb00803d100fc87edbd44ffd60ee60"
+    },
+    {
+      "path": "lib/arm64-v8a/libswscale.so",
+      "bytes": 534704,
+      "sha256": "be55c12b663aa4e87328704d8b4cbf4d56370fe2ee2c79d7c74d5e3d249da007"
+    },
+    {
+      "path": "lib/armeabi-v7a/libapp.so",
+      "bytes": 10797640,
+      "sha256": "04401e9f64739aeb88390b7fcbaaea95527e2738ef132c84b2d3e0ce1a1e2a6d"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavcodec.so",
+      "bytes": 18131528,
+      "sha256": "1b6ce0a46b23c068d486362ee0628e04a03d34e24582d4cdc9505dcf7029d7e7"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavcodec_neon.so",
+      "bytes": 22826936,
+      "sha256": "313581b560150a8e0662b292876d4d47416040f752acbe2b5fd622d0acb6ff3c"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavdevice.so",
+      "bytes": 46004,
+      "sha256": "1f0c35de0440794184f2c6087c49ddab52681d88cb471390d4447a591808aaf4"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavdevice_neon.so",
+      "bytes": 46452,
+      "sha256": "0df522c2c4ea6044276e0457986877e9bff576ee813ebf2da50c1bd365da4773"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavfilter.so",
+      "bytes": 8203008,
+      "sha256": "b3088bac7ebcddbcf33cd840b941dd129beaf6fd6774ba7a9ec5da9ca1a118b6"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavfilter_neon.so",
+      "bytes": 8291164,
+      "sha256": "aabc33a60bbca50383649a9972bfe58b4d953712c38db28775cac2f67a3e7220"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavformat.so",
+      "bytes": 7749108,
+      "sha256": "72119a8e9e3570a00c029796cfa61e4202e642b1746b0fede15eec25f2abe002"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavformat_neon.so",
+      "bytes": 7758836,
+      "sha256": "af1301c93a2eea0bfa05197841e51f0fb30f34ebb3e3e0c9e349ee9763fc6990"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavutil.so",
+      "bytes": 458148,
+      "sha256": "a4e79da9f6ef539149102f1d847f9228ea318643f0d498ea234ac6186ec19a8e"
+    },
+    {
+      "path": "lib/armeabi-v7a/libavutil_neon.so",
+      "bytes": 455092,
+      "sha256": "b411d58462b905257b1e079368e947f1ed15270945f38c06a974d50e3333d4f0"
+    },
+    {
+      "path": "lib/armeabi-v7a/libc++_shared.so",
+      "bytes": 963028,
+      "sha256": "af383654daf4cf0829615460419a180f84edd9d8bf51aa0f81ed0db811bf8491"
+    },
+    {
+      "path": "lib/armeabi-v7a/libdartjni.so",
+      "bytes": 81892,
+      "sha256": "e019404f137f588078de80c0107f99f623dfea1c081e758c21b3d6ce95c187c6"
+    },
+    {
+      "path": "lib/armeabi-v7a/libdatastore_shared_counter.so",
+      "bytes": 5916,
+      "sha256": "b4a465c02ee3ab581128ce8fedf83b40f6868c73c74b88e98908803229947e6a"
+    },
+    {
+      "path": "lib/armeabi-v7a/libffmpegkit.so",
+      "bytes": 461964,
+      "sha256": "ed490f9e43b0c97c4215688193569b3a52757f87d7be8fde7fd38ed16d03793c"
+    },
+    {
+      "path": "lib/armeabi-v7a/libffmpegkit_abidetect.so",
+      "bytes": 18048,
+      "sha256": "0056e99ceb7abb20548a8483a08f35a813e03c6c52523e589dd2c65255929398"
+    },
+    {
+      "path": "lib/armeabi-v7a/libffmpegkit_armv7a_neon.so",
+      "bytes": 462140,
+      "sha256": "e2748165886bb929a8185bc9bb6864d2271a92922b0fca47bbe56c5edcdf6b71"
+    },
+    {
+      "path": "lib/armeabi-v7a/libflutter.so",
+      "bytes": 8458756,
+      "sha256": "0a4cc54976f2ceb6bc1416b22702706736e7c4ad242af1c51501bbb2fc1b2947"
+    },
+    {
+      "path": "lib/armeabi-v7a/libswresample.so",
+      "bytes": 209444,
+      "sha256": "72bea2d3cec45bba80c3ae0648b77dfb5ff1170e5910243f1ef70ad4cbbab2b8"
+    },
+    {
+      "path": "lib/armeabi-v7a/libswresample_neon.so",
+      "bytes": 211792,
+      "sha256": "ee3069e979d537fd922237e519414c5396ca749ebc124507a405eb4d70e81b83"
+    },
+    {
+      "path": "lib/armeabi-v7a/libswscale.so",
+      "bytes": 504908,
+      "sha256": "c7541b779b78418adaa7ce012524d9226a733693ce904306cb0e035590bd1fc3"
+    },
+    {
+      "path": "lib/armeabi-v7a/libswscale_neon.so",
+      "bytes": 510628,
+      "sha256": "46b34350640673ab14b0e51d8555695d1f33cd948e64d5be11bd6bd43241a5e7"
+    },
+    {
+      "path": "lib/x86_64/libapp.so",
+      "bytes": 10027992,
+      "sha256": "84868e89bccd6549a62988d21a9cd2e3f849dc7aefe02adbf33d4622e4bb0e99"
+    },
+    {
+      "path": "lib/x86_64/libavcodec.so",
+      "bytes": 27877520,
+      "sha256": "29818a3cd24927969cf77546399033f24d22df5fcec2122533cd136f77741440"
+    },
+    {
+      "path": "lib/x86_64/libavdevice.so",
+      "bytes": 56968,
+      "sha256": "653b011722a1a7db980dd3dfbefd0c8e558ff422a77fad80a0f659692d34cafc"
+    },
+    {
+      "path": "lib/x86_64/libavfilter.so",
+      "bytes": 10270808,
+      "sha256": "b96d6333e010445cacfc3fef253a9abcca49ba35b3d5049485502f226f73c586"
+    },
+    {
+      "path": "lib/x86_64/libavformat.so",
+      "bytes": 9138296,
+      "sha256": "56f2414e1029fc90d63afea1608a3fc938217313e679be3382242b77d1e314e5"
+    },
+    {
+      "path": "lib/x86_64/libavutil.so",
+      "bytes": 691152,
+      "sha256": "d848ba7fe204369bbe77fd86f9d4feb2f6377921dabecbb12d96829c07ef8735"
+    },
+    {
+      "path": "lib/x86_64/libc++_shared.so",
+      "bytes": 1337488,
+      "sha256": "683a1c7cd2f6829fd40bf805739166c5fce35235bf60d2c4e4a95e9f65a342ef"
+    },
+    {
+      "path": "lib/x86_64/libdartjni.so",
+      "bytes": 117104,
+      "sha256": "4301f091ff3ccf5242cba18b8d330ca3df0e05a9fc55941f2fd43bffe762179d"
+    },
+    {
+      "path": "lib/x86_64/libdatastore_shared_counter.so",
+      "bytes": 7336,
+      "sha256": "ccd1862ef8f854d2322f3ee07adebd107890ded3b7c96b8f3528ac99aab4a4f6"
+    },
+    {
+      "path": "lib/x86_64/libffmpegkit.so",
+      "bytes": 482552,
+      "sha256": "9a6d1059c2cbbbcba81a00d7f4900cebcc161ce4a80e00546f134bdd27445aba"
+    },
+    {
+      "path": "lib/x86_64/libffmpegkit_abidetect.so",
+      "bytes": 49704,
+      "sha256": "4588b71d0abd4297b046e31ce83261eaf9913521cb23ac7f80e8bcbfd8b7f0b8"
+    },
+    {
+      "path": "lib/x86_64/libflutter.so",
+      "bytes": 12467696,
+      "sha256": "0c9ba865e1976d606a761c146a35b053fa33d8b24ff493680d8b7b8f1fb8b685"
+    },
+    {
+      "path": "lib/x86_64/libswresample.so",
+      "bytes": 344744,
+      "sha256": "6658f094e468100e61e518f992550c0e8b0cc61b8d11a75d8ef006f9a6142523"
+    },
+    {
+      "path": "lib/x86_64/libswscale.so",
+      "bytes": 844152,
+      "sha256": "a5018bc76eef54c9ce4bd5a70391a0028d26edb1dc13cd1c5016b58405c7c21b"
+    }
+  ]
+}

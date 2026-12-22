@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/pro_export_service.dart';
 
 class PublishScreen extends StatefulWidget {
   const PublishScreen({super.key});
@@ -19,6 +20,7 @@ class _PublishScreenState extends State<PublishScreen> {
   String _privacy = 'خاص';
   String _platform = 'YouTube';
   bool _busy = false;
+  bool _addBrand = false;
   static const _sites = {
     'YouTube': 'https://studio.youtube.com/',
     'Facebook': 'https://www.facebook.com/',
@@ -54,7 +56,9 @@ class _PublishScreenState extends State<PublishScreen> {
     if (!mounted || _busy) return;
     setState(() => _busy = true);
     try {
-      await Share.shareXFiles([XFile(path)], text: _caption, subject: _title.text.trim());
+      final file = _addBrand ? await BrandedVideoPublication.prepare(File(path),requireVideoMark:true) : File(path);
+      if (!mounted) return;
+      await Share.shareXFiles([XFile(file.path)], text: _caption, subject: _title.text.trim());
     } catch (_) { _notice('تعذرت مشاركة الفيديو'); }
     finally { if (mounted) setState(() => _busy = false); }
   }
@@ -73,6 +77,8 @@ class _PublishScreenState extends State<PublishScreen> {
       const SizedBox(height: 12),
       OutlinedButton.icon(onPressed: _busy ? null : () => _pick(false), icon: const Icon(Icons.video_file), label: const Text('اختيار الفيديو')),
       if (_video != null) Text(_video!.split('/').last),
+      SwitchListTile(value: _addBrand, onChanged: _busy ? null : (v) => setState(() => _addBrand = v),
+        title: const Text('إضافة العلامة المائية WE CUT'), subtitle: const Text('فعّلها إذا لم يكن الفيديو يحمل العلامة بالفعل؛ قد يُحوّل الملف إلى MP4.')),
       TextField(controller: _title, maxLength: 100, decoration: const InputDecoration(labelText: 'عنوان الفيديو')),
       TextField(controller: _description, maxLines: 5, maxLength: 5000, decoration: const InputDecoration(labelText: 'الوصف والتوقيتات والروابط')),
       TextField(controller: _tags, decoration: const InputDecoration(labelText: 'الكلمات المفتاحية والهاشتاجات')),

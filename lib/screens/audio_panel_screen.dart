@@ -1,4 +1,5 @@
 import 'time_range_dialog.dart';
+import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:async';
 import 'dart:io';
@@ -311,6 +312,20 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     setState(() {
       _trimRange = RangeValues(_trimRange.start, newEnd);
     });
+  }
+
+  Future<void> _openProfessionalExport() async {
+    final source = _importedAudioFile;
+    if (source == null || _isProcessing || _isImporting || _isRecording) return;
+    await _player.pause();
+    if (!mounted) return;
+    final monitoring = _liveEffects;
+    if (monitoring) await _toggleLiveEffects(false);
+    if (!mounted) return;
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+      ProfessionalExportScreen(source: source, video: false,
+        selectionStartMs: _trimRange.start.round(), selectionEndMs: _trimRange.end.round())));
+    if (mounted && monitoring) await _toggleLiveEffects(true);
   }
 
   Future<void> _runAudioOperation(
@@ -1021,16 +1036,50 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       final player = AudioPlayer();
       try {
         await _player.pause();
-        await player.setFilePath(preview.path);
+        final original = _importedAudioFile!;
+        final processed = preview;
+        await player.setFilePath(original.path);
         if (!mounted) return;
-        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-          title: const Text('معاينة المؤثرات'),
-          content: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            IconButton(onPressed: () { player.play(); }, icon: const Icon(Icons.play_arrow)),
-            IconButton(onPressed: () { player.pause(); }, icon: const Icon(Icons.pause)),
+        bool after = false;
+        bool switching = false;
+        await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
+          title: const Text('مقارنة الصوت قبل المعالجة وبعدها'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Wrap(spacing: 8, children: [
+              for (final choice in [false, true])
+                ChoiceChip(label: Text(choice ? 'بعد المعالجة' : 'الأصل'), selected: after == choice, onSelected: switching || after == choice ? null : (_) async {
+                  refresh(() => switching = true);
+                  try {
+                    final pos = player.position;
+                    final wasPlaying = player.playing;
+                    await player.pause();
+                    await player.setFilePath((choice ? processed : original).path);
+                    final duration = player.duration ?? Duration.zero;
+                    await player.seek(pos > duration ? duration : pos);
+                    if (!ctx.mounted) return;
+                    refresh(() => after = choice);
+                    if (wasPlaying) unawaited(player.play());
+                  } catch (e) {
+                    if (mounted) _showError('تعذر تبديل المعاينة: $e');
+                  } finally {
+                    if (ctx.mounted) refresh(() => switching = false);
+                  }
+                }),
+            ]),
+            StreamBuilder<Duration>(stream: player.positionStream, builder: (context, snap) {
+              final max = (player.duration?.inMilliseconds ?? 1).clamp(1, 2147483647).toDouble();
+              return Slider(value: (snap.data?.inMilliseconds ?? 0).toDouble().clamp(0.0, max).toDouble(), max: max, onChanged: switching ? null : (v) => player.seek(Duration(milliseconds: v.round())));
+            }),
+            StreamBuilder<bool>(stream: player.playingStream, builder: (context, snap) => IconButton(
+              icon: Icon(snap.data == true ? Icons.pause : Icons.play_arrow),
+              onPressed: switching ? null : () async {
+                if (player.playing) { await player.pause(); }
+                else { if (player.processingState == ProcessingState.completed) await player.seek(Duration.zero); unawaited(player.play()); }
+              },
+            )),
           ]),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
-        ));
+          actions: [TextButton(onPressed: switching ? null : () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+        )));
       } finally { await player.dispose(); }
     } catch (e) {
       if (mounted) setState(() { _statusMessage = 'تعذرت المعاينة: $e'; _isError = true; });
@@ -1040,15 +1089,126 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
     }
   }
 
-  void _applyVoicePreset(bool speech) {
+  void _applyVoicePreset(String preset) {
     setState(() {
-      _eqGains.setAll(0, speech ? [-4.0, -2.0, 2.0, 3.0, 0.0] : [-2.0, -1.0, 1.0, 1.5, 0.0]);
+      _eqGains.setAll(0, switch (preset) {
+        'mainSpeech' => <double>[-4.0, -2.0, 2.0, 3.0, 0.0],
+        'mainRecitation' => <double>[-2.0, -1.0, 1.0, 1.5, 0.0],
+        'lecture' => <double>[-3, -1, 2, 3, 1],
+        'recitation' => <double>[-1, 0, 1, 1, 0],
+        'narration' => <double>[-2, 1, 1, 2, 0],
+        _ => <double>[0, 0, 0, 0, 0],
+      });
       _reverbMix = 0;
       _reverbRoom = 0.5;
-      _outputVolume = 0.9;
-      _extraEffects.setAll(0, [0.0, 0.0, 0.0, speech ? 8.0 : 4.0, 1.0, 1.0]);
+      _outputVolume = preset.startsWith('main') ? 0.9 : 1.0;
+      _extraEffects.setAll(0, [0, 0, 0, (preset == 'lecture' || preset == 'mainSpeech') ? 8.0 : preset == 'mainRecitation' ? 4.0 : 0.0, 1, 1]);
     });
     _scheduleLiveEffects();
+  }
+
+  Future<void> _showSpectrogram() async {
+    final source = _importedAudioFile;
+    if (source == null || _isProcessing || _totalDuration <= Duration.zero) return;
+    final startMs = _trimRange.start.round().clamp(0, _totalDuration.inMilliseconds - 1).toInt();
+    final endMs = _trimRange.end.round().clamp(startMs + 1, _totalDuration.inMilliseconds).toInt();
+    final length = (endMs - startMs).clamp(1, 60000).toInt();
+    setState(() => _isProcessing = true);
+    File? image;
+    try {
+      image = await FFmpegService.audioSpectrogram(input: source.path, start: Duration(milliseconds: startMs), duration: Duration(milliseconds: length));
+      if (!mounted) return;
+      final rendered = image;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('الطيف الترددي'),
+        content: SizedBox(width: 600, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('من ${_formatDuration(Duration(milliseconds: startMs))} لمدة ${(length / 1000).toStringAsFixed(1)} ثانية'),
+          const Text('الألوان تمثل شدة الطاقة عبر الزمن والتردد.'),
+          const SizedBox(height: 8),
+          AspectRatio(aspectRatio: 960 / 360, child: InteractiveViewer(maxScale: 5, child: Image.file(rendered, fit: BoxFit.contain))),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+      ));
+    } catch (e) {
+      if (mounted) _showError('تعذر عرض الطيف: $e');
+    } finally {
+      if (image != null) { try { await image.delete(); } catch (_) {} }
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _openSpeechCleanup() async {
+    if (_isProcessing || _importedAudioFile == null) return;
+    final selected = _trimRange;
+    final total = _totalDuration;
+    final canSelect = selected.start >= 0 && selected.end <= total.inMilliseconds && selected.end - selected.start >= 200 && (selected.start > 0 || selected.end < total.inMilliseconds);
+    bool selectedOnly = false;
+    bool normalize = true;
+    bool silence = false;
+    bool noise = false;
+    bool fade = false;
+    bool highPass = false;
+    bool compress = false;
+    bool limiter = false;
+    int humHz = 0;
+    int targetLufs = -16;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
+        title: const Text('تنقية التسجيل'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (canSelect) SwitchListTile(title: const Text('الجزء المحدد فقط'), subtitle: Text('${_formatDuration(Duration(milliseconds: selected.start.round()))} — ${_formatDuration(Duration(milliseconds: selected.end.round()))}'), value: selectedOnly, onChanged: (v) => refresh(() { selectedOnly = v; if (v) silence = false; })),
+          SwitchListTile(title: const Text('توحيد مستوى الصوت'), value: normalize, onChanged: (v) => refresh(() => normalize = v)),
+          if (normalize) DropdownButtonFormField<int>(
+            value: targetLufs,
+            decoration: const InputDecoration(labelText: 'مستوى الجهارة المستهدف (LUFS)'),
+            items: const [
+              DropdownMenuItem(value: -16, child: Text('-16 | صوت منطوق')),
+              DropdownMenuItem(value: -14, child: Text('-14 | نشر رقمي')),
+              DropdownMenuItem(value: -23, child: Text('-23 | بث')),
+            ],
+            onChanged: (v) { if (v != null) refresh(() => targetLufs = v); },
+          ),
+          SwitchListTile(title: const Text('إزالة الدمدمة المنخفضة'), subtitle: const Text('مرشح 80 Hz'), value: highPass, onChanged: (v) => refresh(() => highPass = v)),
+          DropdownButtonFormField<int>(
+            value: humHz,
+            decoration: const InputDecoration(labelText: 'طنين الكهرباء'),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text('إيقاف')),
+              DropdownMenuItem(value: 50, child: Text('50 Hz')),
+              DropdownMenuItem(value: 60, child: Text('60 Hz')),
+            ],
+            onChanged: (v) { if (v != null) refresh(() => humHz = v); },
+          ),
+          SwitchListTile(title: const Text('ضغط ديناميكي'), subtitle: const Text('تقليل تفاوت المقاطع المرتفعة والمنخفضة'), value: compress, onChanged: (v) => refresh(() => compress = v)),
+          SwitchListTile(title: const Text('محدد ذروة الصوت'), subtitle: const Text('سقف ذروة العينة -1.5 dBFS'), value: limiter, onChanged: (v) => refresh(() => limiter = v)),
+          SwitchListTile(title: const Text('تقليل الضوضاء'), value: noise, onChanged: (v) => refresh(() => noise = v)),
+          SwitchListTile(title: const Text('دخول وخروج تدريجي'), value: fade, onChanged: (v) => refresh(() => fade = v)),
+          SwitchListTile(title: const Text('اختصار فترات الصمت'), subtitle: const Text('يغير التوقيت؛ لا ينصح به للتلاوات أو النصوص المتزامنة.'), value: silence, onChanged: selectedOnly ? null : (v) => refresh(() => silence = v)),
+          const Text('يُنشأ ملف جديد دون تعديل الأصل.'),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: normalize || silence || noise || fade || highPass || compress || limiter || humHz != 0 ? () => Navigator.pop(ctx, true) : null, child: const Text('تنفيذ')),
+        ],
+      )),
+    );
+    if (!mounted || accepted != true || _importedAudioFile == null || _isProcessing) return;
+    await _runAudioOperation(() => FFmpegService.cleanSpeech(
+      input: _importedAudioFile!.path,
+      normalize: normalize,
+      rangeStart: selectedOnly ? Duration(milliseconds: selected.start.round()) : null,
+      rangeEnd: selectedOnly ? Duration(milliseconds: selected.end.round()) : null,
+      sourceDuration: selectedOnly ? total : null,
+      targetLufs: targetLufs,
+      highPass: highPass,
+      humHz: humHz,
+      compress: compress,
+      limiter: limiter,
+      removeSilence: silence,
+      noiseReduction: noise ? 8 : 0,
+      fadeSeconds: fade ? 0.25 : 0,
+    ), 'تنقية التسجيل');
   }
 
   Widget _buildAudioEffectsPanel() {
@@ -1059,66 +1219,73 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const Text('إعدادات صوتية جاهزة', style: TextStyle(fontWeight: FontWeight.bold)),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final entry in const {'lecture': 'خطبة / درس', 'recitation': 'تلاوة', 'narration': 'تعليق صوتي', 'neutral': 'محايد', 'mainSpeech': 'وضوح الخطب', 'mainRecitation': 'نقاء التلاوة'}.entries)
+              ActionChip(label: Text(entry.value), onPressed: _isProcessing ? null : () => _applyVoicePreset(entry.key)),
+          ]),
+          OutlinedButton.icon(onPressed: _isProcessing ? null : _showSpectrogram, icon: const Icon(Icons.bar_chart), label: const Text('عرض الطيف الترددي للجزء المحدد')),
+          OutlinedButton.icon(onPressed: _isProcessing ? null : _openSpeechCleanup, icon: const Icon(Icons.auto_fix_high), label: const Text('تنقية التسجيل وتوحيد الصوت')),
           SwitchListTile(title: const Text('معاينة تلقائية أثناء الضبط'), subtitle: const Text('قد يستغرق تحديث الصوت وقتاً حسب طول الملف'), value: _liveEffects, onChanged: _isProcessing ? null : _toggleLiveEffects),
           Text('مستوى صوت التصدير: ${(_outputVolume * 100).round()}%'),
           Slider(value: _outputVolume, min: 0, max: 1, divisions: 100, onChanged: _isProcessing ? null : (v) { setState(() => _outputVolume = v); _scheduleLiveEffects(); }),
           OutlinedButton.icon(onPressed: _isProcessing ? null : _previewEffects, icon: const Icon(Icons.play_circle_outline), label: const Text('استمع قبل التصدير')),
-          Wrap(
-            spacing: 8,
+          ExpansionTile(
+            title: const Text('المؤثرات المتقدمة'),
+            subtitle: const Text('معادل الترددات والصدى وتنقية الصوت'),
+            tilePadding: EdgeInsets.zero,
             children: [
-              OutlinedButton(onPressed: _isProcessing ? null : () => _applyVoicePreset(true), child: const Text('وضوح الخطب')),
-              OutlinedButton(onPressed: _isProcessing ? null : () => _applyVoicePreset(false), child: const Text('نقاء التلاوة')),
+              const Text('معادل الترددات EQ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              const SizedBox(height: 4),
+              const Text('اضبط خمسة نطاقات ترددية بدقة من -12 إلى +12 ديسيبل.',
+                  style: TextStyle(color: Colors.grey, fontSize: 11)),
+              const SizedBox(height: 8),
+              _buildEqSlider(0, 'الجهير', '100 Hz'),
+              _buildEqSlider(1, 'جهير متوسط', '350 Hz'),
+              _buildEqSlider(2, 'الوسط', '1 kHz'),
+              _buildEqSlider(3, 'حضور الصوت', '4 kHz'),
+              _buildEqSlider(4, 'الترددات العالية', '10 kHz'),
+              const Divider(height: 24),
+              const Text('الصدى والارتداد', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('مقدار الصدى', style: TextStyle(fontSize: 12)),
+                  Text('${(_reverbMix * 100).round()}%', style: const TextStyle(color: accentColor, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              Slider(
+                value: _reverbMix,
+                min: 0,
+                max: 0.8,
+                divisions: 16,
+                activeColor: accentColor,
+                onChanged: _isProcessing ? null : (v) { setState(() => _reverbMix = v); _scheduleLiveEffects(); },
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('حجم المكان', style: TextStyle(fontSize: 12)),
+                  Text(_reverbRoom < 0.34 ? 'غرفة صغيرة' : (_reverbRoom < 0.67 ? 'قاعة متوسطة' : 'قاعة واسعة'),
+                      style: const TextStyle(color: accentColor, fontSize: 12)),
+                ],
+              ),
+              Slider(
+                value: _reverbRoom,
+                min: 0,
+                max: 1,
+                divisions: 10,
+                activeColor: accentColor,
+                onChanged: _isProcessing ? null : (v) { setState(() => _reverbRoom = v); _scheduleLiveEffects(); },
+              ),
+              const Text('اترك مقدار الصدى عند صفر إذا أردت تطبيق معادل الترددات فقط.',
+                  style: TextStyle(color: Colors.grey, fontSize: 11)),
+              for (var i = 0; i < _extraEffects.length; i++) ...[
+                Text('${['Delay (ms)', 'Echo', 'Bass (dB)', 'تقليل الضوضاء', 'سرعة الصوت', 'درجة النغمة'][i]}: ${_extraEffects[i].toStringAsFixed(2)}'),
+                Slider(value: _extraEffects[i], min: [0.0, 0.0, 0.0, 0.0, 0.5, 0.8][i], max: [2000.0, 0.8, 12.0, 30.0, 2.0, 1.25][i], onChanged: _isProcessing ? null : (v) { setState(() => _extraEffects[i] = v); _scheduleLiveEffects(); }),
+              ],
             ],
           ),
-          const Text('معادل الترددات EQ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-          const SizedBox(height: 4),
-          const Text('اضبط خمسة نطاقات ترددية بدقة من -12 إلى +12 ديسيبل.',
-              style: TextStyle(color: Colors.grey, fontSize: 11)),
-          const SizedBox(height: 8),
-          _buildEqSlider(0, 'الجهير', '100 Hz'),
-          _buildEqSlider(1, 'جهير متوسط', '350 Hz'),
-          _buildEqSlider(2, 'الوسط', '1 kHz'),
-          _buildEqSlider(3, 'حضور الصوت', '4 kHz'),
-          _buildEqSlider(4, 'الترددات العالية', '10 kHz'),
-          const Divider(height: 24),
-          const Text('الصدى والارتداد', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('مقدار الصدى', style: TextStyle(fontSize: 12)),
-              Text('${(_reverbMix * 100).round()}%', style: const TextStyle(color: accentColor, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          Slider(
-            value: _reverbMix,
-            min: 0,
-            max: 0.8,
-            divisions: 16,
-            activeColor: accentColor,
-            onChanged: _isProcessing ? null : (v) { setState(() => _reverbMix = v); _scheduleLiveEffects(); },
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('حجم المكان', style: TextStyle(fontSize: 12)),
-              Text(_reverbRoom < 0.34 ? 'غرفة صغيرة' : (_reverbRoom < 0.67 ? 'قاعة متوسطة' : 'قاعة واسعة'),
-                  style: const TextStyle(color: accentColor, fontSize: 12)),
-            ],
-          ),
-          Slider(
-            value: _reverbRoom,
-            min: 0,
-            max: 1,
-            divisions: 10,
-            activeColor: accentColor,
-            onChanged: _isProcessing ? null : (v) { setState(() => _reverbRoom = v); _scheduleLiveEffects(); },
-          ),
-          const Text('اترك مقدار الصدى عند صفر إذا أردت تطبيق معادل الترددات فقط.',
-              style: TextStyle(color: Colors.grey, fontSize: 11)),
-          for (var i = 0; i < _extraEffects.length; i++) ...[
-            Text('${['Delay (ms)', 'Echo', 'Bass (dB)', 'تقليل الضوضاء', 'سرعة الصوت', 'درجة النغمة'][i]}: ${_extraEffects[i].toStringAsFixed(2)}'),
-            Slider(value: _extraEffects[i], min: [0.0, 0.0, 0.0, 0.0, 0.5, 0.8][i], max: [2000.0, 0.8, 12.0, 30.0, 2.0, 1.25][i], onChanged: _isProcessing ? null : (v) { setState(() => _extraEffects[i] = v); _scheduleLiveEffects(); }),
-          ],
           const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: _isProcessing ? null : () {
@@ -1167,7 +1334,6 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
             ),
           ),
           const SizedBox(height: 4),
-          OutlinedButton.icon(onPressed: _isProcessing ? null : _previewEffects, icon: const Icon(Icons.headphones), label: const Text('معاينة المؤثرات قبل الحفظ')),
           const Text('يُحفظ الناتج كملف WAV جديد، ولا يُستبدل الملف الأصلي.',
               textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 11)),
         ],
@@ -1285,6 +1451,14 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
               _buildPlayerPanel(),
               _buildTrimPanel(),
               _buildAudioEffectsPanel(),
+              if (_importedAudioFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FilledButton.icon(
+                  onPressed: _isProcessing || _isImporting || _isRecording ? null : _openProfessionalExport,
+                  icon: const Icon(Icons.tune_rounded),
+                  label: const Text('التصدير الاحترافي للملف الصوتي الحالي'),
+                ),
+              ),
               _buildConvertPanel(),
               if (_isProcessing) ...[
                 const SizedBox(height: 12),

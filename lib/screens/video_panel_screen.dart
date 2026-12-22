@@ -1,4 +1,10 @@
 import 'time_range_dialog.dart';
+import 'effects_studio_screen.dart';
+import 'layer_studio_screen.dart';
+import 'smart_studio_screen.dart';
+import 'recovery_library_screen.dart';
+import 'timeline_studio_screen.dart';
+import 'professional_export_screen.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:io';
 
@@ -9,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/ffmpeg_service.dart';
+import '../services/pro_export_service.dart';
 import '../services/media_import_service.dart';
 import '../services/export_destination_service.dart';
 import '../services/transcript_library.dart';
@@ -27,6 +34,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
 
   File? _importedVideoFile;
   File? _processedOutputFile;
+  File? _publishedOutputFile;
 
   String _originalFileName = '';
   String _statusMessage = '';
@@ -149,6 +157,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       setState(() {
         _importedVideoFile = destination;
         _processedOutputFile = null;
+        _publishedOutputFile = null;
         if (_subtitlePath == null) _subtitlePath = widget.initialSubtitlePath;
         _originalFileName = picked.name;
         _statusMessage = 'تم استيراد الفيديو وتجهيزه للتحرير بنجاح.';
@@ -299,7 +308,10 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         throw Exception('لم ينتج محرك المعالجة ملفاً صالحاً.');
       }
 
-      final savedLocation = await ExportDestinationService.save(context, result);
+      if(mounted)setState(()=>_statusMessage='جاري تجهيز النسخة النهائية بعلامة WE CUT…');
+      final published = await BrandedVideoPublication.prepare(result);
+      if (!mounted) return;
+      final savedLocation = await ExportDestinationService.save(context, published);
       if (savedLocation == null) {
         if (mounted) setState(() => _statusMessage = 'أُلغي اختيار الملف في منتقي النظام.');
         return;
@@ -315,6 +327,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
       if (!mounted) return;
       setState(() {
         _processedOutputFile = savedFile;
+        _publishedOutputFile = published;
         _statusMessage =
             'تم $actionLabel بنجاح.\nمكان الحفظ:\n$savedLocation';
         _isError = false;
@@ -713,6 +726,77 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
     );
   }
 
+  Future<void> _openEffectsStudio() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      EffectsStudioScreen(source: source, selection: _trimRange)));
+    if (!mounted || result == null) return;
+    await _runVideoOperation(() async => result, 'تطبيق مكتبة المؤثرات');
+  }
+
+  Future<void> _openTimelineStudio() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      TimelineStudioScreen(source: source)));
+    if (!mounted || result == null) return;
+    await _runVideoOperation(() async => result, 'المونتاج متعدد المسارات');
+  }
+
+  Future<void> _openLayerStudio() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      LayerStudioScreen(source: source)));
+    if (!mounted || result == null) return;
+    await _runVideoOperation(() async => result, 'تركيب الطبقات');
+  }
+
+  Future<void> _openSmartStudio() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    final result = await Navigator.push<File>(context, MaterialPageRoute(builder: (_) =>
+      SmartStudioScreen(source: source)));
+    if (!mounted || result == null) return;
+    await _runVideoOperation(() async => result, 'المونتاج الذكي');
+  }
+
+  Future<void> _openRecoveryLibrary() async {
+    if(_isProcessing||_isImporting)return;
+    await _controller?.pause();
+    if(!mounted)return;
+    final result=await Navigator.push<File>(context,MaterialPageRoute(builder:(_)=>const RecoveryLibraryScreen()));
+    if(!mounted||result==null)return;
+    try{
+      await _loadVideoIntoPlayer(result);
+      if(!mounted)return;
+      setState((){
+        _importedVideoFile=result;_processedOutputFile=result;_publishedOutputFile=null;_originalFileName=p.basename(result.path);
+        _statusMessage='النسخة المستعادة في مساحة التطبيق.';
+      });
+      await _runVideoOperation(() async=>result,'حفظ نتيجة المشروع المستعاد',reloadVideoPlayer:false);
+    }catch(e){_showError('تعذر فتح نتيجة الاستعادة: $e');}
+  }
+
+  Future<void> _openProfessionalExport() async {
+    final source = _importedVideoFile;
+    if (source == null || _isProcessing || _isImporting) return;
+    await _controller?.pause();
+    if (!mounted) return;
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+      ProfessionalExportScreen(source: source, video: true,
+        selectionStartMs: _trimRange.start.round(), selectionEndMs: _trimRange.end.round())));
+  }
+
   Widget _buildPlatformExportPanel() {
     if (_importedVideoFile == null) return const SizedBox.shrink();
 
@@ -1102,6 +1186,7 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(tooltip:'مركز الاستعادة',onPressed:_isProcessing||_isImporting?null:_openRecoveryLibrary,icon:const Icon(Icons.restore)),
           IconButton(
             tooltip: 'تغيير وجهة الحفظ',
             onPressed: () => ExportDestinationService.chooseDestination(context),
@@ -1116,10 +1201,51 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildImportPanel(),
+              OutlinedButton.icon(onPressed:_isProcessing||_isImporting?null:_openRecoveryLibrary,icon:const Icon(Icons.folder_open),label:const Text('المشروعات والمسودات المستعادة')),
               _buildVideoPreviewPanel(),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FilledButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openTimelineStudio,
+                  icon: const Icon(Icons.view_timeline_outlined),
+                  label: const Text('الخط الزمني متعدد المسارات'),
+                ),
+              ),
               _buildOriginalQualityPanel(),
               _buildTrimPanel(),
               _buildSubtitlePanel(),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: OutlinedButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openEffectsStudio,
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('مكتبة المؤثرات البصرية'),
+                ),
+              ),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: OutlinedButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openLayerStudio,
+                  icon: const Icon(Icons.layers_outlined),
+                  label: const Text('استوديو الطبقات والنصوص'),
+                ),
+              ),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: OutlinedButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openSmartStudio,
+                  icon: const Icon(Icons.auto_fix_high),
+                  label: const Text('المونتاج الذكي'),
+                ),
+              ),
+              if (_importedVideoFile != null) Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FilledButton.icon(
+                  onPressed: _isProcessing || _isImporting ? null : _openProfessionalExport,
+                  icon: const Icon(Icons.tune_rounded),
+                  label: const Text('التصدير الاحترافي للفيديو الحالي'),
+                ),
+              ),
               _buildPlatformExportPanel(),
               _buildCompressPanel(),
               _buildConvertAndExtractPanel(),
@@ -1135,15 +1261,15 @@ class _VideoPanelScreenState extends State<VideoPanelScreen> {
               _buildStatusPanel(),
               if (_processedOutputFile != null) ...[
                 OutlinedButton.icon(
-                  onPressed: _isProcessing ? null : () async {
+                  onPressed: _isProcessing || _publishedOutputFile == null ? null : () async {
                     try {
-                      await Share.shareXFiles([XFile(_processedOutputFile!.path)]);
+                      await Share.shareXFiles([XFile(_publishedOutputFile!.path)]);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت المشاركة: $e')));
                     }
                   },
                   icon: const Icon(Icons.share),
-                  label: const Text('مشاركة ونشر الملف'),
+                  label: const Text('مشاركة النسخة النهائية'),
                 ),
                 const SizedBox(height: 12),
                 Card(
