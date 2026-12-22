@@ -1,0 +1,215 @@
+name: WE CUT personal Infinix signed APK (encrypted owner delivery only)
+on:
+  push:
+    branches: [personal/we-cut-3.0.0-infinix-20261222]
+permissions:
+  contents: read
+jobs:
+  personal-build:
+    if: github.ref == 'refs/heads/personal/we-cut-3.0.0-infinix-20261222'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Exercise QA watchdog failure and cleanup paths
+        run: python3 tests/candidate_watchdog_check.py
+      - name: Check high-resolution evidence gate
+        run: |
+          python3 tests/high_resolution_report_check.py
+          python3 tests/android_fixture_transport_check.py
+          python3 tests/compare_verified_export_candidates_check.py
+      - name: Generate Android platform files
+        run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
+
+      - name: Add microphone recording permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          content = path.read_text()
+          permission = '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+          if "android.permission.RECORD_AUDIO" not in content:
+              marker = "    <application"
+              if marker not in content:
+                  raise SystemExit("Could not locate application tag in AndroidManifest.xml")
+              content = content.replace(marker, permission + marker, 1)
+              path.write_text(content)
+          PY
+
+      - name: Register Android share receiver
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", ns[1:-1])
+          tree = ET.parse(p)
+          activity = next(a for a in tree.getroot().find("application").findall("activity") if a.get(ns+"name","").endswith("MainActivity"))
+          root = tree.getroot()
+          if not any(e.get(ns+"name") == "android.permission.INTERNET" for e in root.findall("uses-permission")):
+              root.insert(0, ET.Element("uses-permission", {ns+"name":"android.permission.INTERNET"}))
+          for mime in ("audio/*", "video/*"):
+              f = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(f, "action", {ns+"name":"android.intent.action.SEND"})
+              ET.SubElement(f, "category", {ns+"name":"android.intent.category.DEFAULT"})
+              ET.SubElement(f, "data", {ns+"mimeType":mime})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Harden Android privacy manifest
+        run: python3 scripts/harden_android_manifest.py
+
+      - name: Remove generated placeholder test configuration
+        run: |
+          rm -f test/widget_test.dart analysis_options.yaml
+          rmdir test 2>/dev/null || true
+
+      - name: Set Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          content = path.read_text()
+          old = "minSdk = flutter.minSdkVersion"
+          if old not in content:
+              raise SystemExit("Could not locate minSdk setting in generated Android project")
+          path.write_text(content.replace(old, "minSdk = 24", 1))
+          PY
+
+      - name: Prepare and verify MediaPipe person model
+        run: python3 scripts/prepare_person_model.py
+
+      - name: Resolve isolated candidate dependency
+        run: |
+          git show HEAD:pubspec.lock > pubspec.lock
+          python3 scripts/lgpl_candidate.py --prepare .
+          git show HEAD:release/candidate-pubspec.lock > pubspec.lock
+          echo '83614a06af970f17e10567cf191623bce8b55d7ebe5557ce835676e2045f6db7  pubspec.lock' | sha256sum -c -
+          flutter pub get --enforce-lockfile
+          cmp pubspec.lock release/candidate-pubspec.lock
+          flutter pub deps --json > "$RUNNER_TEMP/candidate-deps.json"
+          python3 - "$RUNNER_TEMP/candidate-deps.json" <<'PY'
+          import json, sys
+          data = {p['name']:p['version'] for p in json.load(open(sys.argv[1]))['packages']}
+          assert data['ffmpeg_kit_flutter_new_full'] == '3.0.0'
+          assert 'ffmpeg_kit_flutter_new' not in data
+          PY
+          sha256sum pubspec.lock
+          echo '=== WE CUT CANDIDATE LOCK BEGIN ==='
+          cat pubspec.lock
+          echo '=== WE CUT CANDIDATE LOCK END ==='
+      - name: Check Dart API compatibility (not codec parity)
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Verify stable and candidate encoder policies
+        run: dart run tests/h264_encoder_policy_check.dart
+      - name: Verify native filter policy in both configurations
+        run: |
+          dart run tests/native_filter_policy_check.dart
+          dart run --define=WE_CUT_LGPL_CANDIDATE=true tests/native_filter_policy_check.dart
+      - name: Verify and prepare exact Android NDK (bounded retry)
+        run: |
+          python3 tests/flutter_apk_build_retry_check.py
+          python3 tests/android_ndk_preflight_check.py
+          bash scripts/prepare_android_ndk.sh
+      - name: Resolve exact AAR for notices (ARM64, internal only)
+        run: |
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub --build-number=203 --dart-define=WE_CUT_LGPL_CANDIDATE=true
+          python3 tests/ffmpeg_native_payload_check.py
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --prepare android/app/src/main/assets/wecut_ffmpeg_notices
+      - name: Build compact ARM64 personal-use package (no Play flavor)
+        run: |
+          set -euo pipefail
+          python3 scripts/configure_compact_packaging.py android/app/build.gradle.kts
+          bash scripts/run_flutter_apk_build.sh --release --split-per-abi --target-platform android-arm64 --no-pub --build-number=203 --dart-define=WE_CUT_LGPL_CANDIDATE=true --dart-define=WE_CUT_GOOGLE_PLAY=false
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          python3 scripts/audit_android_apk.py "$apk" --strict --expected-abi arm64-v8a
+          python3 scripts/package_size_experiment.py "$apk" --abi arm64-v8a --verify-mode compact
+          python3 scripts/lgpl_candidate.py --audit "$apk"
+          python3 scripts/audit_ffmpeg_native_payload.py --cache "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --coordinate com.antonkarpenko:ffmpeg-kit-full:2.3.0 --require-notices --apk "$apk"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          "$aapt" dump badging "$apk" | grep '^package:' | grep -F "name='com.wecut.we_cut' versionCode='2203' versionName='3.0.0'"
+          "$aapt" dump badging "$apk" | grep -F "targetSdkVersion:'36'"
+      - name: Sign for owner and encrypt before any artifact upload
+        env:
+          WECUT_KEYSTORE_BASE64: ${{ secrets.WECUT_KEYSTORE_BASE64 }}
+          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
+          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
+          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$WECUT_KEYSTORE_BASE64"
+          test -n "$WECUT_KEYSTORE_PASSWORD"
+          test -n "$WECUT_KEY_ALIAS"
+          test -n "$WECUT_KEY_PASSWORD"
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/wecut-personal-key.XXXXXX")"
+          trap 'rm -rf "$dir"' EXIT
+          expected=2e51204497ade7e7c61221464e3746ab67edc1c3eade58da31477a31a585921c
+          printf '%s' "$WECUT_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$dir/owner.jks"
+          keytool -exportcert -storetype PKCS12 -keystore "$dir/owner.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" > "$dir/owner.der"
+          test "$(sha256sum "$dir/owner.der" | cut -d ' ' -f 1)" = "$expected"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          input=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          "$signer" sign --ks-type PKCS12 --ks "$dir/owner.jks" --ks-key-alias "$WECUT_KEY_ALIAS" --ks-pass env:WECUT_KEYSTORE_PASSWORD --key-pass env:WECUT_KEY_PASSWORD --out "$dir/WE-CUT-3.0.0-ARM64-Personal.apk" "$input"
+          signed="$dir/WE-CUT-3.0.0-ARM64-Personal.apk"
+          "$signer" verify --print-certs "$signed" > "$dir/cert.txt"
+          test "$(python3 scripts/release_signer_fingerprint.py < "$dir/cert.txt")" = "$expected"
+          "$aapt" dump badging "$input" > "$dir/input-badging"
+          "$aapt" dump badging "$signed" > "$dir/signed-badging"
+          cmp "$dir/input-badging" "$dir/signed-badging"
+          python3 scripts/audit_android_apk.py "$signed" --strict --expected-abi arm64-v8a
+          python3 scripts/package_size_experiment.py "$signed" --abi arm64-v8a --verify-mode compact
+          python3 - "$input" "$signed" <<'PY'
+          import sys,hashlib,re,zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  result={}
+                  for n in z.namelist():
+                      if re.fullmatch(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)",n,re.I):continue
+                      if n in result:raise ValueError("Duplicate APK entry")
+                      with z.open(n) as f:result[n]=hashlib.file_digest(f,"sha256").hexdigest()
+                  return result
+          assert payload(sys.argv[1])==payload(sys.argv[2]),"Non-signature APK payload changed"
+          print("PERSONAL_PAYLOAD_MATCH")
+          PY
+          output="$RUNNER_TEMP/wecut-personal-encrypted"
+          mkdir -p "$output"
+          # Only the public recipient certificate is checked in. Its private key is
+          # never present in GitHub or the runner. There is no APK upload.
+          cert=release/personal-delivery-recipient.pem
+          fingerprint="$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test "$fingerprint" = 34d6759c49628ac334cc7335e825164268aaf271f0995a2cdbf69f8da48190e9
+          openssl cms -encrypt -binary -aes-256-cbc -in "$signed" -outform DER -out "$output/WE-CUT-personal.cms" -recip "$cert" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+          python3 - "$signed" "$output" "$expected" <<'PY'
+          from pathlib import Path
+          import sys,json,hashlib,os
+          apk,output=map(Path,sys.argv[1:3])
+          def sha(p):
+              with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+          report={"purpose":"Personal use by owner only; not public/commercial release", "commit":os.environ["GITHUB_SHA"],"application_id":"com.wecut.we_cut","version_name":"3.0.0","version_code":2203,"abi":"arm64-v8a","certificate_sha256":sys.argv[3],"apk_sha256":sha(apk),"apk_bytes":apk.stat().st_size,"encrypted_sha256":sha(output/"WE-CUT-personal.cms")}
+          print("PERSONAL_SIGNED_EVIDENCE "+json.dumps(report))
+          (output/"verification.json").write_text(json.dumps(report,indent=2)+"\n")
+          PY
+          test -s "$output/WE-CUT-personal.cms"
+          echo 'PERSONAL_ENCRYPTION_READY (no readable APK is published)'
+      - name: Upload encrypted owner-only transfer object (no APK)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wecut-personal-encrypted-owner-only
+          path: |
+            ${{ runner.temp }}/wecut-personal-encrypted/WE-CUT-personal.cms
+            ${{ runner.temp }}/wecut-personal-encrypted/verification.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Delete local packages and transfer object
+        if: always()
+        run: rm -rf build/app/outputs/flutter-apk "$RUNNER_TEMP/wecut-personal-encrypted"
