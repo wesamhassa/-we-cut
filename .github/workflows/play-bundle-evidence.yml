@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: wecut-play-evidence-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   review-gate:
     runs-on: ubuntu-latest
@@ -120,6 +123,8 @@ jobs:
           echo '=== WE CUT CANDIDATE LOCK END ==='
       - name: Check Dart API compatibility (not codec parity)
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Verify Google Play authorized direct-link policy
+        run: dart run tests/play_link_policy_check.dart
       - name: Verify stable and candidate encoder policies
         run: dart run tests/h264_encoder_policy_check.dart
       - name: Verify native filter policy in both configurations

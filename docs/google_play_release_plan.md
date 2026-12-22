@@ -30,7 +30,7 @@ No APK/AAB uploads during the technical evidence build.
   the app. No actual update is claimed until a signed Play test verifies it.
 - AAB structure, bundletool 16 KiB page alignment, generated universal test APK,
   package, version code, manifest, and native library inventory are checked.
-  The Dart app binary may differ because of the explicit Play channel; all
+  The Dart app binary may differ because of the explicit Play channel and authorized-link policy; all
   other native library changes must be investigated instead of waived.
   The test APK uses a disposable signing key, not any production secret.
   Play may generate different split APK sizes. Verify signed Play splits on device.
@@ -46,7 +46,11 @@ No APK/AAB uploads during the technical evidence build.
 
 ## Remaining store-policy work (not approved)
 1. Existing account flow supports Supabase OTP/OAuth and local sign-out but
-   no evident account-deletion action in account_screen.dart. Implement a
+   no evident account-deletion action in account_screen.dart. Read-only live
+   database metadata confirms all three WE CUT public tables have RLS enabled,
+   with transcript/device/command ownership FKs cascading on auth.user deletion.
+   This is the shared WE CUT STUDIO identity, not an Android-only account.
+   No user rows or data were read or modified. Implement a
    verified, authenticated deletion-request path in app and via external URL;
    audit actual backend records, RLS, transcripts/remote commands, storage,
    cloud services, and retention; do not delete existing accounts during testing.
@@ -57,13 +61,14 @@ No APK/AAB uploads during the technical evidence build.
    user-configured transcription endpoint; must not declare "no data collected"
    without auditing actual services. Review local files, permissions, logs,
    optional cloud processing, retention, security, and deletion.
-3. Current link downloader supports extracting media from YouTube and
-   Pinterest, as well as direct URLs; UI states that permission is required
-   but a warning alone does not confirm service terms or actual rights.
-   Review platform authorization and allowed content. Preserve authorized
-   direct media URL imports and local editing. Do not silently remove or
-   approve provider-specific extraction. If a provider does not permit it,
-   obtain owner decision on a compliant Play-specific replacement.
+3. The owner explicitly approved direct authorized files in the Play flavor.
+   Implemented compile-time Play-only restriction: require user confirmation,
+   accept HTTPS direct video responses, reject known YouTube, Pinterest, and
+   Google Flow extraction hosts before requests and at each redirect, and skip
+   page scraping / YouTube extractor paths. The sideload flavor is unchanged.
+   The confirmation and host restriction do not establish actual provider or
+   copyright rights; keep review pending and test on signed Play device builds.
+   Provider-official downloads can be imported from the filesystem afterward.
 4. Resolve commercial patent rights by exact distribution and functionality.
    Seek current written AVC/H.264 guidance (Via LA) and HEVC/H.265 guidance
    (Access Advance, including VCL Advance where relevant); qualified reviewer
