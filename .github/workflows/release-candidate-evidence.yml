@@ -26,6 +26,42 @@ jobs:
           python3 tests/high_resolution_report_check.py
           python3 tests/android_fixture_transport_check.py
           python3 tests/compare_verified_export_candidates_check.py
+      - name: Verify whether the existing owner-controlled signing key matches build 202
+        env:
+          WECUT_KEYSTORE_BASE64: ${{ secrets.WECUT_KEYSTORE_BASE64 }}
+          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
+          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
+          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WECUT_KEYSTORE_BASE64" ] || [ -z "$WECUT_KEYSTORE_PASSWORD" ] || [ -z "$WECUT_KEY_ALIAS" ] || [ -z "$WECUT_KEY_PASSWORD" ]; then
+            echo 'RELEASE SIGNING PENDING: persistent secrets not configured'
+            exit 0
+          fi
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/wecut-signing-check.XXXXXX")"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$WECUT_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$dir/owner.jks"
+          keytool -exportcert -storetype PKCS12 -keystore "$dir/owner.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" > "$dir/owner-cert.der"
+          owner_sha="$(sha256sum "$dir/owner-cert.der" | cut -d ' ' -f 1)"
+          gh release download android-build-202-1 --repo "$GITHUB_REPOSITORY" --pattern WE-CUT-ARM64.apk --dir "$dir"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          prior_package="$("$aapt" dump badging "$dir/WE-CUT-ARM64.apk" | grep '^package:')"
+          printf '%s\n' "$prior_package"
+          printf '%s\n' "$prior_package" | grep -F "name='com.wecut.we_cut'"
+          prior_code="$(printf '%s\n' "$prior_package" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          if [[ ! "$prior_code" =~ ^[0-9]+$ ]] || (( prior_code >= 2203 )); then
+            echo 'RELEASE VERSION PENDING: ARM64 candidate must have a higher versionCode than the published APK'
+            exit 1
+          fi
+          old_sha="$("$signer" verify --print-certs "$dir/WE-CUT-ARM64.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          if [ "$owner_sha" != "$old_sha" ]; then
+            echo 'RELEASE SIGNING PENDING: existing certificate differs from published build 202'
+          else
+            echo 'RELEASE SIGNING MATCH: owner certificate matches published build 202 (private signing password still needs final-build validation)'
+          fi
       - name: Generate Android platform files
         run: flutter create --no-pub --platforms=android --project-name we_cut --org com.wecut .
 
@@ -92,8 +128,10 @@ jobs:
         run: |
           git show HEAD:pubspec.lock > pubspec.lock
           python3 scripts/lgpl_candidate.py --prepare .
-          flutter pub get
+          git show HEAD:release/candidate-pubspec.lock > pubspec.lock
+          echo '83614a06af970f17e10567cf191623bce8b55d7ebe5557ce835676e2045f6db7  pubspec.lock' | sha256sum -c -
           flutter pub get --enforce-lockfile
+          cmp pubspec.lock release/candidate-pubspec.lock
           flutter pub deps --json > "$RUNNER_TEMP/candidate-deps.json"
           python3 - "$RUNNER_TEMP/candidate-deps.json" <<'PY'
           import json, sys
@@ -140,7 +178,14 @@ jobs:
             python3 scripts/package_size_experiment.py "$apk" --abi "$abi" --verify-mode compact
             badging="$("$aapt" dump badging "$apk")"
             printf '%s\n' "$badging" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
-            printf '%s\n' "$badging" | grep -E "^package: name='com.wecut.we_cut' versionCode='203'"
+            # Flutter 3.50.3 applies ABI_VERSION * 1000 + the base build number.
+            case "$abi" in
+              armeabi-v7a) code=1203 ;;
+              arm64-v8a) code=2203 ;;
+              x86_64) code=4203 ;;
+              *) exit 1 ;;
+            esac
+            printf '%s\n' "$badging" | grep '^package:' | grep -F "name='com.wecut.we_cut' versionCode='$code' versionName='3.0.0'"
             xml="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
             printf '%s\n' "$xml" | grep -E 'android:allowBackup.*0x0$'
             printf '%s\n' "$xml" | grep -E 'android:usesCleartextTraffic.*0x0$'
@@ -178,35 +223,6 @@ jobs:
             --apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
             --apk build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
             --apk build/app/outputs/flutter-apk/app-x86_64-release.apk
-      - name: Verify whether the existing owner-controlled signing key matches build 202
-        env:
-          WECUT_KEYSTORE_BASE64: ${{ secrets.WECUT_KEYSTORE_BASE64 }}
-          WECUT_KEYSTORE_PASSWORD: ${{ secrets.WECUT_KEYSTORE_PASSWORD }}
-          WECUT_KEY_ALIAS: ${{ secrets.WECUT_KEY_ALIAS }}
-          WECUT_KEY_PASSWORD: ${{ secrets.WECUT_KEY_PASSWORD }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [ -z "$WECUT_KEYSTORE_BASE64" ] || [ -z "$WECUT_KEYSTORE_PASSWORD" ] || [ -z "$WECUT_KEY_ALIAS" ] || [ -z "$WECUT_KEY_PASSWORD" ]; then
-            echo 'RELEASE SIGNING PENDING: persistent secrets not configured'
-            exit 0
-          fi
-          umask 077
-          dir="$(mktemp -d "$RUNNER_TEMP/wecut-signing-check.XXXXXX")"
-          trap 'rm -rf "$dir"' EXIT
-          printf '%s' "$WECUT_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$dir/owner.jks"
-          keytool -exportcert -storetype PKCS12 -keystore "$dir/owner.jks" -storepass:env WECUT_KEYSTORE_PASSWORD -alias "$WECUT_KEY_ALIAS" > "$dir/owner-cert.der"
-          owner_sha="$(sha256sum "$dir/owner-cert.der" | cut -d ' ' -f 1)"
-          gh release download android-build-202-1 --repo "$GITHUB_REPOSITORY" --pattern WE-CUT-ARM64.apk --dir "$dir"
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
-          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
-          "$aapt" dump badging "$dir/WE-CUT-ARM64.apk" | grep '^package:'
-          old_sha="$("$signer" verify --print-certs "$dir/WE-CUT-ARM64.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-          if [ "$owner_sha" != "$old_sha" ]; then
-            echo 'RELEASE SIGNING PENDING: existing certificate differs from published build 202'
-          else
-            echo 'RELEASE SIGNING MATCH: owner certificate matches published build 202 (private signing password still needs final-build validation)'
-          fi
       - name: Remove all local APKs regardless of outcome
         if: always()
         run: rm -rf build/app/outputs/flutter-apk
