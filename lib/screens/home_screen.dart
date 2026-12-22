@@ -25,6 +25,7 @@ class _HomeScreenState extends State<HomeScreen> {
   static const _blue = Color(0xFF347CA8);
   static const _deep = Color(0xFF24465D);
   bool _checking = false;
+  static const _googlePlay = bool.fromEnvironment('WE_CUT_GOOGLE_PLAY');
 
   @override
   void initState() {
@@ -40,6 +41,25 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _checkUpdates(BuildContext context, {bool silent = false}) async {
     if (_checking) return;
+    // Play builds must hand off updates to the store; never suggest another APK.
+    if (_googlePlay) {
+      if (silent) return;
+      _checking = true;
+      try {
+        final opened = await launchUrl(
+          Uri.https('play.google.com', '/store/apps/details', {'id': 'com.wecut.we_cut'}),
+          mode: LaunchMode.externalApplication,
+        );
+        if (!opened && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح Google Play. حاول مرة أخرى.')));
+        }
+      } catch (_) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح Google Play. حاول مرة أخرى.')));
+      } finally {
+        _checking = false;
+      }
+      return;
+    }
     _checking = true;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
@@ -151,7 +171,7 @@ class _MoreScreen extends StatelessWidget {
           _ToolTile(icon: Icons.share_rounded, title: 'استوديو النشر', subtitle: 'تجهيز بيانات النشر والمشاركة', onTap: () => open(const PublishScreen())),
           _ToolTile(icon: Icons.auto_awesome, title: 'WE CUT AI', subtitle: 'مساعد اختياري بمفتاح API خاص بك', onTap: () => open(const AiAssistantScreen())),
           const SizedBox(height: 12),
-          _ToolTile(icon: Icons.system_update, title: 'التحقق من التحديث', subtitle: 'عرض الإصدار المنشور دون تنزيل تلقائي', onTap: () async { await onCheckUpdates(context); }),
+          _ToolTile(icon: Icons.system_update, title: 'التحقق من التحديث', subtitle: const bool.fromEnvironment('WE_CUT_GOOGLE_PLAY') ? 'التحقق عبر Google Play' : 'عرض الإصدار المنشور دون تنزيل تلقائي', onTap: () async { await onCheckUpdates(context); }),
           const SizedBox(height: 12),
           _ToolTile(icon: Icons.policy_outlined, title: 'تراخيص البرمجيات', subtitle: 'حقوق أصحاب المكتبات مفتوحة المصدر', onTap: () => showLicensePage(context: context, applicationName: 'WE CUT')),
           const Text('أدوات بلا موسيقى، مع التركيز على التلاوات والأصوات الطبيعية والخلفيات غير الحية.'),
