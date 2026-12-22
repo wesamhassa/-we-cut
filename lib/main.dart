@@ -2,11 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'screens/home_screen.dart';
+import 'screens/account_screen.dart';
 import 'screens/audio_panel_screen.dart';
 import 'screens/video_panel_screen.dart';
 import 'services/native_notice_evidence.dart';
+import 'screens/link_download_screen.dart';
 
-void main() {
+Future<void> main() => _startApp();
+
+/// The separate QA entrypoint must never contact or register a real account.
+Future<void> startLocalQa() => _startApp(localQa: true);
+
+Future<void> _startApp({bool localQa=false}) async {
   WidgetsFlutterBinding.ensureInitialized();
 
   LicenseRegistry.addLicense(() async* {
@@ -24,7 +31,18 @@ void main() {
     ),
   );
 
-  runApp(const WeCutApp());
+  if (localQa) {
+    AccountScreen.guestChanges.value = true;
+  } else {
+    try {
+      await AccountScreen.initializeAuth();
+    } catch (_) {
+      // Editing and existing local projects remain available offline even if
+      // account setup fails. Authentication actions still require a session.
+      AccountScreen.guestChanges.value = true;
+    }
+  }
+  runApp(WeCutApp(home: localQa ? const HomeScreen() : null));
 }
 
 class WeCutApp extends StatefulWidget {
@@ -42,18 +60,40 @@ class _WeCutAppState extends State<WeCutApp> {
   @override
   void initState() {
     super.initState();
+    AccountScreen.sessionChanges.addListener(_sessionChanged);
+    AccountScreen.guestChanges.addListener(_sessionChanged);
     _share.setMethodCallHandler((call) async {
       if (call.method == 'available') await _receive();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _receive());
   }
 
+  void _sessionChanged() {
+    if (!mounted) return;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!AccountScreen.canEdit) {
+        _navigator.currentState?.popUntil((route) => route.isFirst);
+      } else {
+        _receive();
+      }
+    });
+  }
+
   Future<void> _receive() async {
-    if (_receiving) return;
+    if (_receiving || !AccountScreen.canEdit) return;
     _receiving = true;
     try {
       final media = await _share.invokeMapMethod<String, dynamic>('receive');
-      if (!mounted || media == null) return;
+      if (!mounted || !AccountScreen.canEdit || media == null) return;
+      final link = media['url'] as String?;
+      if (link != null) {
+        _navigator.currentState?.push(MaterialPageRoute<void>(
+          builder: (_) => LinkDownloadScreen(initialUrl: link),
+        ));
+        return;
+      }
       final path = media['path'] as String;
       _navigator.currentState?.push(MaterialPageRoute<void>(
         builder: (_) => media['video'] == true ? VideoPanelScreen(sharedPath: path) : AudioPanelScreen(sharedPath: path),
@@ -72,6 +112,8 @@ class _WeCutAppState extends State<WeCutApp> {
 
   @override
   void dispose() {
+    AccountScreen.sessionChanges.removeListener(_sessionChanged);
+    AccountScreen.guestChanges.removeListener(_sessionChanged);
     _share.setMethodCallHandler(null);
     super.dispose();
   }
@@ -133,7 +175,7 @@ class _WeCutAppState extends State<WeCutApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: widget.home ?? const HomeScreen(),
+      home: widget.home ?? (AccountScreen.canEdit ? const HomeScreen() : const AccountScreen(gateway: true)),
     );
   }
 }

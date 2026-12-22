@@ -11,6 +11,8 @@ import 'audio_panel_screen.dart';
 import 'shared_panel_screen.dart';
 import 'transcript_panel_screen.dart';
 import 'recovery_library_screen.dart';
+import 'account_screen.dart';
+import 'design_audio_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -112,6 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 22),
             const Text('أدوات التحرير', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _deep)),
             const SizedBox(height: 8),
+            _ToolTile(icon: Icons.design_services, title: 'استوديو التصميم والصوت', subtitle: 'تصميم الصور والنصوص ودمج الصوتيات', onTap: () => _open(const DesignAudioScreen())),
             _ToolTile(icon: Icons.movie_filter_rounded, title: 'قص الفيديو وتصديره', subtitle: 'القص والمقاسات والضغط واستخراج الصوت', onTap: () => _open(const VideoPanelScreen())),
             _ToolTile(icon: Icons.graphic_eq_rounded, title: 'تحرير الصوت', subtitle: 'التسجيل والقص والمؤثرات وتحويل الصيغ', onTap: () => _open(const AudioPanelScreen())),
             _ToolTile(icon: Icons.layers_rounded, title: 'دمج الفيديو والصوت', subtitle: 'تركيب المسارات والنصوص والآيات', onTap: () => _open(const SharedPanelScreen())),
@@ -143,7 +146,8 @@ class _MoreScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          _ToolTile(icon: Icons.download_rounded, title: 'تحميل فيديو من رابط', subtitle: 'أداة اختيارية للروابط المباشرة', onTap: () => open(const LinkDownloadScreen())),
+          _ToolTile(icon: Icons.account_circle_outlined, title: 'حساب WE CUT', subtitle: 'تسجيل الدخول والمزامنة الاختيارية', onTap: () => open(const AccountScreen())),
+          _ToolTile(icon: Icons.download_rounded, title: 'تحميل فيديو من رابط', subtitle: 'الروابط المسموح بتنزيلها والمشاركة', onTap: () => open(const LinkDownloadScreen())),
           _ToolTile(icon: Icons.share_rounded, title: 'استوديو النشر', subtitle: 'تجهيز بيانات النشر والمشاركة', onTap: () => open(const PublishScreen())),
           _ToolTile(icon: Icons.auto_awesome, title: 'WE CUT AI', subtitle: 'مساعد اختياري بمفتاح API خاص بك', onTap: () => open(const AiAssistantScreen())),
           const SizedBox(height: 12),

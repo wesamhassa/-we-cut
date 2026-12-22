@@ -202,6 +202,8 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
         check(job.hardwareAttempted==automatic,'High-resolution route attempt mismatch');
         check(job.optimizedWatermark==(job.engine=='ffmpeg'&&media.directYuv420Watermark),
           'Direct SDR watermark route mismatch');
+        check(job.bypassedIdentityScale==(width==3840&&height==2160&&job.engine=='ffmpeg'&&media.directYuv420Watermark),
+          'UHD identity resize route mismatch');
         check(await Mp4Layout.isFastStart(out),'High-resolution MP4 is not fast-start');
         print('WE_CUT_QA_HIGH_RES quality ${height}p auto=$automatic');
         final stats=File('${dir.path}/quality_${height}_$automatic.txt');
@@ -269,7 +271,7 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
           'fast_start':true,'watermark_ink':ink,'source_sdr_eligible':media.directYuv420Watermark,
           'source_sha256':before.toString(),'encoder_threads':job.encoderThreadsUsed,
           'rss_baseline_kib':rssBaseline,'rss_sampled_peak_kib':rssPeak,'rss_samples':rssSamples,
-          'optimized_watermark':job.optimizedWatermark,'peak_rss_before_kib':peakBefore??0,
+          'optimized_watermark':job.optimizedWatermark,'identity_scale_bypassed':job.bypassedIdentityScale,'peak_rss_before_kib':peakBefore??0,
           'peak_rss_after_kib':peakAfter??0});
         await out.delete();created.remove(out);
       }

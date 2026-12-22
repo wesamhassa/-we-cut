@@ -18,8 +18,8 @@ import '../lib/services/pro_export_plan.dart';
 import '../lib/services/pro_export_service.dart';
 
 /// Android-only QA entrypoint. Not referenced by the production app.
-void main() {
-  app.main();
+Future<void> main() async {
+  await app.startLocalQa();
   unawaited(_check());
 }
 

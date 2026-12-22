@@ -30,6 +30,21 @@ Future<void> main(List<String> args) async {
     'Original watermark path changed');
   check(branded.arguments('in','out',watermarkPath:'logo',directYuv420Watermark:true)
     .any((x)=>x.contains('format=yuv420,format=yuv420p')),'Direct SDR path absent');
+  check(branded.arguments('in','out',watermarkPath:'logo',sourceWidth:3840,sourceHeight:2160,
+    directYuv420Watermark:true).any((x)=>x.contains('[0:v:0]null[base]')),
+    'Measured UHD identity-scale bypass absent');
+  for(final dimensions in [[1920,1080],[2160,3840],[0,0],[4096,2160]]){
+    check(!branded.canBypassIdentityScale(sourceWidth:dimensions[0],sourceHeight:dimensions[1],
+      directYuv420Watermark:true),'Unsafe identity-scale bypass');
+  }
+  check(!branded.canBypassIdentityScale(sourceWidth:3840,sourceHeight:2160,
+    directYuv420Watermark:false),'Unknown colors must retain scaling');
+  for(final settings in [[1920,0],[3840,30]]){
+    final other=ProExportPlan(video:true,format:'mp4',durationMs:2000,hasAudio:true,
+      maxEdge:settings[0],fps:settings[1],watermark:true);
+    check(!other.canBypassIdentityScale(sourceWidth:3840,sourceHeight:2160,
+      directYuv420Watermark:true),'Resize or cadence change must retain filtering');
+  }
   final target = ProExportPlan.bitrateForSize(25, 60000, 192)!;
   final budget = ProExportPlan(video:true, format:'mp4', durationMs:60000,
     hasAudio:true, videoKbps:target);

@@ -74,7 +74,7 @@ Future<void> ff(List<String> args,{bool diagnostic=false}) async {
       ['-nostdin','-v','info','-y',...command],
       (s){if(!done.isCompleted)done.complete(s);},
       (log){
-        final message=(log.getMessage()??'').trim();
+        final message=log.getMessage().trim();
         if(message.isNotEmpty)print('WE_CUT_SMART_NATIVE $message');
       },
       (stats){

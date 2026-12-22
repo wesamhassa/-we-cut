@@ -32,7 +32,7 @@ class EffectsCapabilities {
     try {
       final session = await FFmpegKit.executeWithArguments(['-hide_banner','-filters']);
       if (!ReturnCode.isSuccess(await session.getReturnCode())) return null;
-      final log = await session.getLogsAsString() ?? '';
+      final log = await session.getLogsAsString();
       final found = NativeFilterPolicy.parseCapabilities(log);
       return found.isEmpty ? null : found;
     } catch (_) { return null; }
@@ -93,7 +93,7 @@ class EffectsRenderJob {
       if(plan.needsLoudnessAnalysis){
         notice?.call('جاري قياس مستوى الصوت للمشروع كاملًا…');
         final analysis=await _personStage(plan.loudnessAnalysisArguments(),plan.durationMs,(v)=>progress(.25*v),'تعذر قياس مستوى الصوت.');
-        measurement=TimelineLoudnessMeasurement.fromLog(await analysis.getLogsAsString()??'');
+        measurement=TimelineLoudnessMeasurement.fromLog(await analysis.getLogsAsString());
         await identity.verify();
         if(_cancelled)throw const ProExportCancelled();
         notice?.call(measurement.unmeasurable?'المزيج صامت أو دون حد القياس؛ سيُحفظ دون رفع اصطناعي.':
@@ -252,7 +252,7 @@ class EffectsRenderJob {
       _sessionId=null;guard.check();
       if(_cancelled)throw const ProExportCancelled();
       if(!ReturnCode.isSuccess(await result.getReturnCode())){
-        final log=await result.getLogsAsString()??'';
+        final log=await result.getLogsAsString();
         throw Exception('$failure ${log.length>400?log.substring(log.length-400):log}');
       }
       progress(1);
@@ -387,7 +387,7 @@ class EffectsRenderJob {
       final code=await done.getReturnCode();
       if(_cancelled||ReturnCode.isCancel(code)) throw const ProExportCancelled();
       if(!ReturnCode.isSuccess(code)){
-        final log=await done.getLogsAsString()??'';
+        final log=await done.getLogsAsString();
         throw Exception('تعذر معالجة المؤثر: ${log.length>600?log.substring(log.length-600):log}');
       }
       final result=await ProExportMedia.probe(output);

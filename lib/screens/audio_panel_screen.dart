@@ -1092,6 +1092,8 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
   void _applyVoicePreset(String preset) {
     setState(() {
       _eqGains.setAll(0, switch (preset) {
+        'mainSpeech' => <double>[-4.0, -2.0, 2.0, 3.0, 0.0],
+        'mainRecitation' => <double>[-2.0, -1.0, 1.0, 1.5, 0.0],
         'lecture' => <double>[-3, -1, 2, 3, 1],
         'recitation' => <double>[-1, 0, 1, 1, 0],
         'narration' => <double>[-2, 1, 1, 2, 0],
@@ -1099,8 +1101,8 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
       });
       _reverbMix = 0;
       _reverbRoom = 0.5;
-      _outputVolume = 1.0;
-      _extraEffects.setAll(0, [0, 0, 0, preset == 'lecture' ? 8.0 : 0.0, 1, 1]);
+      _outputVolume = preset.startsWith('main') ? 0.9 : 1.0;
+      _extraEffects.setAll(0, [0, 0, 0, (preset == 'lecture' || preset == 'mainSpeech') ? 8.0 : preset == 'mainRecitation' ? 4.0 : 0.0, 1, 1]);
     });
     _scheduleLiveEffects();
   }
@@ -1219,7 +1221,7 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
         children: [
           const Text('إعدادات صوتية جاهزة', style: TextStyle(fontWeight: FontWeight.bold)),
           Wrap(spacing: 8, runSpacing: 6, children: [
-            for (final entry in const {'lecture': 'خطبة / درس', 'recitation': 'تلاوة', 'narration': 'تعليق صوتي', 'neutral': 'محايد'}.entries)
+            for (final entry in const {'lecture': 'خطبة / درس', 'recitation': 'تلاوة', 'narration': 'تعليق صوتي', 'neutral': 'محايد', 'mainSpeech': 'وضوح الخطب', 'mainRecitation': 'نقاء التلاوة'}.entries)
               ActionChip(label: Text(entry.value), onPressed: _isProcessing ? null : () => _applyVoicePreset(entry.key)),
           ]),
           OutlinedButton.icon(onPressed: _isProcessing ? null : _showSpectrogram, icon: const Icon(Icons.bar_chart), label: const Text('عرض الطيف الترددي للجزء المحدد')),
@@ -1286,13 +1288,16 @@ class _AudioPanelScreenState extends State<AudioPanelScreen> {
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
-            onPressed: _isProcessing ? null : () => setState(() {
-              for (var i = 0; i < _eqGains.length; i++) { _eqGains[i] = 0; }
-              _reverbMix = 0;
-              _reverbRoom = 0.5;
-              _outputVolume = 1.0;
-              _extraEffects.setAll(0, [0, 0, 0, 0, 1, 1]);
-            }),
+            onPressed: _isProcessing ? null : () {
+              setState(() {
+                for (var i = 0; i < _eqGains.length; i++) { _eqGains[i] = 0; }
+                _reverbMix = 0;
+                _reverbRoom = 0.5;
+                _outputVolume = 1.0;
+                _extraEffects.setAll(0, [0, 0, 0, 0, 1, 1]);
+              });
+              _scheduleLiveEffects();
+            },
             icon: const Icon(Icons.restart_alt_rounded),
             label: const Text('إعادة ضبط المؤثرات'),
           ),
