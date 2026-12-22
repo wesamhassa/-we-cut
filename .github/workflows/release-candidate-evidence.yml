@@ -56,7 +56,8 @@ jobs:
             echo 'RELEASE VERSION PENDING: ARM64 candidate must have a higher versionCode than the published APK'
             exit 1
           fi
-          old_sha="$("$signer" verify --print-certs "$dir/WE-CUT-ARM64.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          "$signer" verify --print-certs "$dir/WE-CUT-ARM64.apk" > "$dir/old-cert.txt"
+          old_sha="$(python3 scripts/release_signer_fingerprint.py < "$dir/old-cert.txt")"
           if [ "$owner_sha" != "$old_sha" ]; then
             echo 'RELEASE SIGNING PENDING: existing certificate differs from published build 202'
           else
