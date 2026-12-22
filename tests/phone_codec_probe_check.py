@@ -41,14 +41,25 @@ class ProbeTest(unittest.TestCase):
             if args[-3:-1]==("pm","path"):return "" if not any("install" in c for c in calls) else "package:/data/app/probe.apk"
             if "install" in args or "uninstall" in args:return "Success"
             if "start" in args:return "Status: ok"
-            if "cat" in args:return json.dumps(sample())
+            if "cat" in args:
+                reads.append(args)
+                if len(reads)==1:return "cat: files/codec-report.json: No such file or directory"
+                if len(reads)==2:return ""
+                return json.dumps(sample())
             raise AssertionError(args)
-        calls=[]
-        with patch.object(probe,"run",side_effect=command):
+        calls=[];reads=[]
+        with patch.object(probe,"run",side_effect=command),patch.object(probe.time,"sleep"):
+
             r=probe.run_phone("adb",Path("probe.apk"),PACKAGE)
+        self.assertEqual(len(reads),3)
         self.assertFalse(r["release_approved"])
         self.assertEqual(calls[-1],("adb","-d","uninstall",PACKAGE))
         self.assertTrue(all("com.wecut.we_cut" not in a for c in calls for a in c))
+    def test_report_readiness(self):
+        for raw in ("","cat: No such file or directory","run-as: package is unknown","\r\n"):
+            self.assertIsNone(probe.read_ready_report(raw))
+        self.assertEqual(probe.read_ready_report("\ufeff  "+json.dumps(sample())),sample())
+        with self.assertRaises(ValueError):probe.read_ready_report('{"schema":')
     def test_refuse_production(self):
         with patch.object(probe,"run") as r:
             with self.assertRaises(ValueError):probe.run_phone("adb",Path("probe.apk"),"com.wecut.we_cut")

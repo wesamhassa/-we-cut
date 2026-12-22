@@ -105,6 +105,20 @@ def verify(report,device):
                     "Incomplete hardware encode evidence")
     require(all(g==expected for g in groups.values()),"Incomplete capability matrix")
 
+def read_ready_report(raw):
+    """ADB exec-out can return stderr text while the atomic JSON is not yet present."""
+    raw=raw.lstrip("\ufeff \t\r\n")
+    if not raw.startswith("{"):
+        return None
+    try:
+        value=json.loads(raw)
+    except json.JSONDecodeError as exc:
+        # The app writes and renames atomically. A JSON-looking malformed result
+        # is not ordinary file-not-found chatter; fail rather than accept it.
+        raise ValueError("Invalid diagnostic JSON after report creation") from exc
+    require(isinstance(value,dict),"Diagnostic result must be a JSON object")
+    return value
+
 def run_phone(adb,apk,package):
     require(re.fullmatch(re.escape(PREFIX)+r"[a-f0-9]{12}",package),"Refusing non-probe package")
     def a(*args,**kwargs):return run(adb,"-d",*args,**kwargs)
@@ -125,8 +139,10 @@ def run_phone(adb,apk,package):
         begin=time.monotonic();next_message=begin
         while time.monotonic()-begin<240:
             raw=a("exec-out","run-as",package,"cat","files/codec-report.json",allow_failure=True)
-            if raw:
-                report=json.loads(raw)
+            report=read_ready_report(raw)
+            if report is not None:
+                if report.get("status")=="error":
+                    raise ValueError("Android codec diagnostic failed: "+str(report.get("error","unknown"))[:120])
                 verify(report,device)
                 report["device"]=device;report["release_approved"]=False
                 return report
