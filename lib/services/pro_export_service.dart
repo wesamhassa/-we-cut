@@ -240,7 +240,7 @@ class ProExportJob {
       final code = await finished.getReturnCode();
       if (_cancelled || ReturnCode.isCancel(code)) throw const ProExportCancelled();
       if (!ReturnCode.isSuccess(code)) {
-        final log = await finished.getLogsAsString() ?? '';
+        final log = await finished.getLogsAsString();
         throw Exception('تعذر التصدير: ${log.length > 500 ? log.substring(log.length - 500) : log}');
       }
       // Media validation precedes exposing a successful output.

@@ -19,15 +19,16 @@ jobs:
           cache: true
       - name: Resolve and report verified dependency lock
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           echo WE_CUT_LOCK_BEGIN
           cat pubspec.lock
           echo WE_CUT_LOCK_END
           flutter pub get --enforce-lockfile
       - name: Analyze source
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: flutter analyze --no-fatal-infos
       - name: Check bounded design audio and export plans
         run: |
           dart run tests/design_audio_plan_check.dart
           dart run tests/pro_export_plan_check.dart
           python3 tests/parity_manifest_check.py
+          python3 tests/phone_4k_check.py

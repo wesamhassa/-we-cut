@@ -543,7 +543,7 @@ class _TimelineStudioState extends DraftRenderStudioState<TimelineStudioScreen>{
           previewMaxEdge:preview?mode.edge:null,audioBypass:preview&&audioBypass,previewFrameLimit:previewLimit);
         plan.validate();
       }finally{if(mounted)setState(()=>_picking=false);}
-      if(!mounted||locked||plan==null)return;
+      if(!mounted||locked)return;
       final ready=plan;
       if(preview)setState(()=>_previewInfo='${audioBypass?'قبل المعالجة الصوتية':'بعد المعالجة الصوتية'} · ${mode.label} · ${ready.canvas.width} × ${ready.canvas.height} · ${(ready.durationMs/1000).toStringAsFixed(1)} ث');
       await render(preview,(job,progress)=>job.timeline(ready,progress,useProxies:preview&&mode.useProxies,

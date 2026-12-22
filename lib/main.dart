@@ -31,7 +31,9 @@ Future<void> _startApp({bool localQa=false}) async {
     ),
   );
 
-  if (!localQa) {
+  if (localQa) {
+    AccountScreen.guestChanges.value = true;
+  } else {
     try {
       await AccountScreen.initializeAuth();
     } catch (_) {

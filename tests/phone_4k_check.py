@@ -1,13 +1,14 @@
 """No phone required. These checks never invoke ADB, Flutter or Gradle."""
 from copy import deepcopy
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from phone_4k import INPUT, MAIN, Usb, exercise, prepare_gradle, verify, verify_badging
@@ -41,6 +42,13 @@ def samples(seconds=300):
 
 
 class UsbTest(unittest.TestCase):
+    def test_wait_recovers_final_report_after_log_rotation(self):
+        usb=Usb("unused")
+        usb.run=Mock(side_effect=["15148", "", json.dumps({"status":"passed","result":42})])
+        with patch("phone_4k.time.monotonic",side_effect=[0,31,31]), patch("phone_4k.time.sleep"):
+            self.assertEqual(usb.wait(PACKAGE,3600)["result"],42)
+        self.assertIn("report.json",usb.run.call_args.args[-1])
+
     def test_transport(self):
         usb=Usb("unused")
         usb.run=Mock(side_effect=["device","emulator-5554"])

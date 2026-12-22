@@ -202,6 +202,8 @@ Future<Map<String,Object>> runHighResolutionBenchmark(
         check(job.hardwareAttempted==automatic,'High-resolution route attempt mismatch');
         check(job.optimizedWatermark==(job.engine=='ffmpeg'&&media.directYuv420Watermark),
           'Direct SDR watermark route mismatch');
+        check(job.bypassedIdentityScale==(width==3840&&height==2160&&job.engine=='ffmpeg'&&media.directYuv420Watermark),
+          'UHD identity resize route mismatch');
         check(await Mp4Layout.isFastStart(out),'High-resolution MP4 is not fast-start');
         print('WE_CUT_QA_HIGH_RES quality ${height}p auto=$automatic');
         final stats=File('${dir.path}/quality_${height}_$automatic.txt');

@@ -43,7 +43,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
   Color _background = Colors.white, _textColor = Colors.white;
   double _textSize = 22;
   bool _bold = true;
-  bool _busy = false, _mix = true, _watermark = true;
+  bool _busy = false, _mix = true;
   File? _result;
   String _message = '';
   @override
@@ -120,7 +120,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
         final t = _tracks[i];
         tracks.add({'file': await copy(t.path, 'audio_$i'), 'volume': t.volume, 'start': t.start, 'end': t.end, 'delay': t.delay});
       }
-      final data = {'version': 1, 'ratio': _ratio, 'background': _background.toARGB32(), 'textColor': _textColor.toARGB32(), 'textSize': _textSize, 'bold': _bold, 'caption': _caption.text, 'mix': _mix, 'watermark':_watermark, 'layers': layers, 'tracks': tracks};
+      final data = {'version': 1, 'ratio': _ratio, 'background': _background.toARGB32(), 'textColor': _textColor.toARGB32(), 'textSize': _textSize, 'bold': _bold, 'caption': _caption.text, 'mix': _mix, 'layers': layers, 'tracks': tracks};
       await File('${dir.path}/project.json.tmp').writeAsString(jsonEncode(data), flush: true);
       await File('${dir.path}/project.json.tmp').rename('${dir.path}/project.json');
       pending = null;
@@ -187,7 +187,6 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
         _tracks..clear()..addAll(tracks);
         _ratio = ratio; _background = background; _textColor = textColor; _textSize = textSize;
         _bold = data['bold'] == true; _caption.text = caption; _mix = data['mix'] == true;
-        _watermark = data['watermark'] != false;
         _selected = null; _result = null; _message = 'تم فتح المشروع';
       });
     } catch (e) {
@@ -225,7 +224,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw StateError('تعذر إنشاء الصورة');
-      return File('${dir.path}/design_${DateTime.now().microsecondsSinceEpoch}.png')
+      return await File('${dir.path}/design_${DateTime.now().microsecondsSinceEpoch}.png')
           .writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
     } finally { image.dispose(); }
   }
@@ -253,7 +252,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
           temporaryImage=await _png(dir);
           args.addAll(['-loop','1','-framerate','25',...MediaIntakePolicy.inputOptions,'-i',temporaryImage.path]);
           audioOffset=1;
-          if(_watermark) {
+          {
             final cache=await getTemporaryDirectory();
             logoDir=await cache.createTemp('wecut_design_');
             final mark=File('${logoDir.path}/wecut.png');
@@ -275,8 +274,7 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
         filters.add(DesignAudioPlan.combine(_tracks.length,mix:_mix));
         final output = '${dir.path}/studio_${DateTime.now().microsecondsSinceEpoch}.$kind';
         partial = File(output);
-        if(kind=='mp4')filters.add(_watermark?BrandWatermark.graph('scale=trunc(iw/2)*2:trunc(ih/2)*2'):
-          '[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[branded]');
+        if(kind=='mp4')filters.add(BrandWatermark.graph('scale=trunc(iw/2)*2:trunc(ih/2)*2'));
         args.addAll(['-filter_complex', filters.join(';'), '-map', '[outa]']);
         if (kind == 'mp4') {
           args.addAll(['-map','[branded]',...H264EncoderPolicy.arguments(crf:23,maxEdge:_ratio<1?1920:1080,fps:25),'-shortest','-movflags','+faststart']);
@@ -368,7 +366,6 @@ class _DesignAudioScreenState extends State<DesignAudioScreen> {
       ],
       TextButton(onPressed: () => _player.stop(), child: const Text('إيقاف المعاينة')),
       if (_busy) const LinearProgressIndicator(),
-      SwitchListTile(title:const Text('العلامة المائية WE CUT للفيديو'),value:_watermark,onChanged:_busy?null:(v)=>setState(()=>_watermark=v)),
       Wrap(spacing: 8, children: [
         OutlinedButton(onPressed:_busy?null:_saveProject,child:const Text('حفظ المشروع')),
         OutlinedButton(onPressed:_busy?null:_openProject,child:const Text('فتح مشروع')),

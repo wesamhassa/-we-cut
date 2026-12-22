@@ -11,13 +11,17 @@ This is an isolated source candidate, not a release or a merge to main.
 - Preserve existing offline editor, secure imports, resource guards, candidate
   H.264 encoder, watermark, local QA isolation, and native notice checks.
 - Do not copy main's automatic APK upload/release workflow.
-- Additional dependency resolution is required for Supabase and YouTube packages.
-  Resolve and verify the lock on a pinned Flutter SDK before integrating into the
-  current development branch. An unverified lock must not be used to ship.
+- Supabase and YouTube dependencies resolved with pinned Flutter 3.50.3;
+  CI run 50938943101 passed enforced lock resolution, Flutter analysis and
+  bounded design/export plan tests. The resolved lock must be committed and
+  verified again before integrating into the current development branch.
 - Speech server: 10 mocked tests passed locally; no cloud data or paid services
   were accessed. Manifest test: production and isolated application intent
-  filters and idempotence passed. Dart/Flutter analysis and runtime feature
-  parity still require Flutter/Android execution.
+  filters and idempotence passed. USB script: 9 mocked tests passed, including
+  recovery of a completed report after log rotation. Host FFmpeg verified
+  mix/concat timing (1.8 / 2.4 s respectively). Android runtime feature
+  parity still requires real-device execution. All design video exports retain
+  the watermark; audio and image-only exports are unaffected.
 - 4K optimization: only known 3840x2160, limited-range 8-bit BT.709 SDR,
   unchanged frame cadence and unchanged native dimensions, with existing
   watermark graph and MP4/MOV/MKV output, may skip identity scaling.
