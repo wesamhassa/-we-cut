@@ -31,6 +31,7 @@ jobs:
           APPROVED_SHA: ${{ inputs.confirm_commit }}
         run: |
           test "$APPROVED_SHA" = "$GITHUB_SHA" || { echo 'Final APK requires exact approved commit SHA'; exit 1; }
+          if [ "$GITHUB_REF" = 'refs/heads/release/we-cut-3.0.0-rc' ]; then echo 'Release candidate must use independently reviewed candidate workflow, not stable GPL build.'; exit 1; fi
 
       - name: Checkout
         uses: actions/checkout@v4
